@@ -253,6 +253,9 @@ class Entity {
 			if (pending.job_transform !== undefined) {
 				this._job_transform = pending.job_transform;
 			}
+			if (pending.mado_suit !== undefined) {
+				this._madoSuit = pending.mado_suit;
+			}
 			delete pendingTrans[unit.GID];
 		}
 

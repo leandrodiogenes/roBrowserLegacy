@@ -622,7 +622,11 @@ function UpdateBodyStyle(look) {
 				}
 			}
 
-			path = Session.showsAdmin(this, 'sprite') ? DB.getAdminPath(this._sex) : DB.getBodyPath(job, this._sex, look, cashMountCostume);
+			// The armor is a separate body, not a costume_1 variant of the robot.
+			if (job === JobConst.MADO_SUIT) look = job;
+			path = Session.showsAdmin(this, 'sprite')
+				? DB.getAdminPath(this._sex)
+				: DB.getBodyPath(job, this._sex, look, cashMountCostume);
 
 			// The job whose sprite getBodyPath picked, so the palette can be the one made for it: a
 			// body style draws the `costume_1` body of `look`, mounted or not, and that body has

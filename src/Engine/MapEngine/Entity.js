@@ -2051,6 +2051,10 @@ function onEntityStatusChange(pkt) {
 	}
 
 	if (!entity) {
+		if (pkt.index === StatusConst.MADOGEAR) {
+			EntityManager.storePendingTransform(pkt.AID, 'mado_suit', pkt.state !== 0 && pkt.val?.[0] === 2);
+			return;
+		}
 		if (pkt.index >= StatusConst.SWORDCLAN && pkt.index <= StatusConst.CROSSBOWCLAN) {
 			// EFST CLAN - save it to when actor spawn, why server sometimes send this packet before entity spawn?
 			clanEmblems[pkt.AID] = pkt.index - StatusConst.SWORDCLAN + 1;
@@ -2060,6 +2064,14 @@ function onEntityStatusChange(pkt) {
 
 	// TODO: add other status
 	switch (pkt.index) {
+		case StatusConst.MADOGEAR: {
+			const suit = pkt.state !== 0 && pkt.val?.[0] === 2;
+			entity._madoSuit = suit;
+			// The option packet chooses the mount; this status selects its body.
+			// eslint-disable-next-line no-self-assign
+			entity.effectState = entity.effectState;
+			break;
+		}
 		// Maya purple card
 		case StatusConst.CLAIRVOYANCE:
 			if (entity === Session.Entity) {

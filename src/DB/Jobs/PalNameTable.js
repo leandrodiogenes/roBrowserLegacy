@@ -81,6 +81,7 @@ PalNameTable[JobId.RUNE_KNIGHT2] = '\xb7\xe9\xb5\xe5\xb7\xa1\xb0\xef'; // "rune 
 PalNameTable[JobId.ROYAL_GUARD2] = JobNameTable[JobId.ROYAL_GUARD2];
 PalNameTable[JobId.RANGER2] = '\xbf\xef\xc7\xc1\xb7\xb9\xc0\xce\xc0\xfa'; // "wolfranger"
 PalNameTable[JobId.MECHANIC2] = '\xb9\xcc\xc4\xc9\xb4\xd0\x5f\xb8\xb6\xb5\xb5\xb1\xe2\xbe\xee'; // "mechanic_mado gear"
+PalNameTable[JobId.MADO_SUIT] = '\xb9\xcc\xc4\xc9\xb4\xd0\x5f\xb8\xb6\xb5\xb5\xbe\xc6\xb8\xd3'; // "mechanic_mado armor"
 
 PalNameTable[JobId.RUNE_KNIGHT_2ND] = 'costume_1/' + PalNameTable[JobId.RUNE_KNIGHT];
 PalNameTable[JobId.WARLOCK_2ND] = 'costume_1/' + PalNameTable[JobId.WARLOCK];

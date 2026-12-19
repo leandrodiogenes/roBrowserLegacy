@@ -21,6 +21,7 @@
 import Sound from 'Audio/SoundManager.js';
 import StatusConst from 'DB/Status/StatusState.js';
 import MountTable from 'DB/Jobs/MountTable.js';
+import JobId from 'DB/Jobs/JobConst.js';
 import AllMountTable from 'DB/Jobs/AllMountTable.js';
 import Session from 'Engine/SessionStorage.js';
 import Emotions from 'DB/Emotions.js';
@@ -403,6 +404,9 @@ function updateEffectState(value) {
 		if (this._job in MountTable) {
 			costume = MountTable[this._job];
 		}
+	}
+	if (value & StatusConst.EffectState.MADOGEAR && this._madoSuit) {
+		costume = JobId.MADO_SUIT;
 	}
 
 	// ------------------------

@@ -1047,7 +1047,12 @@ class DB {
 	}
 
 	static isPlayer(jobid) {
-		return (jobid >= 0 && jobid < 45) || (jobid >= 4001 && jobid <= 4361) || jobid == 4294967294;
+		return (
+			(jobid >= 0 && jobid < 45) ||
+			(jobid >= 4001 && jobid <= 4361) ||
+			jobid === JobId.MADO_SUIT ||
+			jobid == 4294967294
+		);
 	}
 
 	static isDoram(jobid) {
@@ -1274,7 +1279,13 @@ class DB {
 	 * @param {number} jobid
 	 * @return {boolean}
 	 */
-	static S_JOBS_MADO = new Set([JobId.MECHANIC2, JobId.MECHANIC2_H, JobId.MECHANIC2_B, JobId.MEISTER2]);
+	static S_JOBS_MADO = new Set([
+		JobId.MECHANIC2,
+		JobId.MECHANIC2_H,
+		JobId.MECHANIC2_B,
+		JobId.MEISTER2,
+		JobId.MADO_SUIT
+	]);
 	static isMadogear(jobid) {
 		return this.S_JOBS_MADO.has(jobid);
 	}
