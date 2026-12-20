@@ -6,7 +6,7 @@ import ItemTable from 'DB/Items/ItemTable.js';
 import RandomOption from 'DB/Items/ItemRandomOptionTable.js';
 import Client from 'Core/Client.js';
 
-const ITEM_INFO_PARSER_VERSION = 14;
+const ITEM_INFO_PARSER_VERSION = 15;
 
 function buildMainItemLua(allowMissingTbl) {
 	const missingTblAction = allowMissingTbl ? 'return true, "direct"' : 'error("tbl not defined")';
@@ -242,10 +242,12 @@ export function createItemDatabase(DB, getUserCharpage, MsgStringTable) {
 		// A table saved as UTF-8 -- what a text editor writes -- rather than in the
 		// client's codepage (isUtf8Table): its text read as UTF-8, its resource names
 		// put back into the bytes the client's files are named with.
+		// loadItemInfoList reads several files with one binding: the file being read says (stagingState.utf8)
+		const isUtf8 = () => (stagingState.utf8 === undefined ? utf8 : stagingState.utf8);
 		const displayText = bytes =>
-			utf8 ? userStringDecoder.decode(bytes, 'utf-8') : userStringDecoder.decode(bytes, userCharpage);
+			isUtf8() ? userStringDecoder.decode(bytes, 'utf-8') : userStringDecoder.decode(bytes, userCharpage);
 		const resourceText = bytes =>
-			utf8 ? userStringDecoder.decode(utf8ResourceBytes(bytes)) : userStringDecoder.decode(bytes);
+			isUtf8() ? userStringDecoder.decode(utf8ResourceBytes(bytes)) : userStringDecoder.decode(bytes);
 		// First-file-wins precedence: metadata callbacks targeting an item already committed by
 		// an earlier file in a customItemInfo list are skipped without aborting the current file.
 		// All callbacks read `stagingState.current` dynamically so Lua helpers that cache callback
@@ -533,12 +535,20 @@ export function createItemDatabase(DB, getUserCharpage, MsgStringTable) {
 									console.log('Loading file "' + path + '"...');
 									const fileItems = {};
 									stagingState.current = fileItems;
+									// A mod's table saved as UTF-8 (isUtf8Table), each file on its own
+									stagingState.utf8 = isUtf8Table(buffer);
 									let mounted = false;
 									try {
 										try {
 											lua.doStringSync(SNAPSHOT_TBL_LUA);
 										} catch (_e) {
 											// ignore snapshot error
+										}
+										try {
+											// what this file defines, not what the previous one left behind
+											lua.doStringSync('tbl_custom = {}; tbl_override = {}');
+										} catch (_e) {
+											// ignore pre-cleanup error
 										}
 										lua.mountFile(path, buffer);
 										mounted = true;
