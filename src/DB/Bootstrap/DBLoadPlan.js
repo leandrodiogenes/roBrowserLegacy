@@ -12,6 +12,7 @@ import { setSkillDelayList, SKILL_DELAY_LUA_GLOBALS } from 'DB/Skills/SkillDelay
 import SKID from 'DB/Skills/SkillConst.js';
 import { encodeSkidFingerprint, bindSkidToLua } from 'DB/Skills/SkillLoaders.js';
 import SelectPackageItemTable from 'DB/Items/SelectPackageItemTable.js';
+import { createModSkillTables } from 'DB/Skills/ModSkillTables.js';
 
 export function createDBLoadPlan(DB, context) {
 	const {
@@ -99,6 +100,100 @@ export function createDBLoadPlan(DB, context) {
 		userCharpage
 	} = context;
 	const resolveUserCharpage = getUserCharpage ?? userCharpage;
+	const { loadCustomSkillTables } = createModSkillTables({
+		loadLuaValue,
+		loadSkillInfoList,
+		getUserCharpage: typeof resolveUserCharpage === 'function' ? resolveUserCharpage : () => resolveUserCharpage
+	});
+
+	/**
+	 * customLuaTables: tables a mod adds rows to, instead of replacing the whole
+	 * file. `Configs.get('customLuaTables')` is an object of lists:
+	 *
+	 *   accessory: [[idfile, namefile], ...]   headgear looks   (accessoryid / accname)
+	 *   robe:      [[idfile, namefile], ...]   garment looks    (spriterobeid / spriterobename)
+	 *   monster:   [[idfile, namefile], ...]   monster sprites  (npcidentity / jobname)
+	 *   weapon:    [file, ...]                 weapon looks     (weapontable)
+	 *
+	 * Each is loaded after the base table, in order, and merged over it by id --
+	 * the counterpart of customItemInfo and customQuestInfo for the view tables.
+	 *
+	 * @param {string} key
+	 * @return {Array}
+	 */
+	function customLuaTables(key) {
+		const all = Configs.get('customLuaTables', {});
+		const list = all && typeof all === 'object' ? all[key] : null;
+		return Array.isArray(list) ? list : [];
+	}
+
+	/**
+	 * A config list of files a mod adds to a table (customQuestInfo...), or none
+	 *
+	 * @param {string} name
+	 * @return {Array<string>}
+	 */
+	function customList(name) {
+		const list = Configs.get(name, []);
+		return Array.isArray(list) ? list : [];
+	}
+
+	/**
+	 * loadLuaTable, then each customLuaTables[key] pair after it, in order.
+	 *
+	 * A mod's rows must land after the base's, or the base would overwrite them,
+	 * so each table starts when the one before it has been parsed or has failed;
+	 * `onEnd` (with the base's success) waits for the whole chain, so the player
+	 * is not placed before a mod's headgear row exists. A table that fails says
+	 * so in the console and the chain goes on.
+	 */
+	function loadLuaTableWithCustom(file_list, table_name, key, merge, onEnd, useCharPage) {
+		const custom = customLuaTables(key);
+		loadLuaTable(
+			file_list,
+			table_name,
+			merge,
+			success => {
+				let index = 0;
+				const next = () => {
+					if (index >= custom.length) {
+						if (onEnd) onEnd(success);
+						return;
+					}
+					const files = custom[index++];
+					loadLuaTable(
+						files,
+						table_name,
+						merge,
+						ok => {
+							if (!ok) {
+								console.error(`[customLuaTables] ${key}: ${[].concat(files).join(', ')} could not be read`);
+							}
+							next();
+						},
+						null,
+						useCharPage
+					);
+				};
+				next();
+			},
+			null,
+			useCharPage
+		);
+	}
+
+	/**
+	 * Run `load(file, null, done)` for each file in turn, then `onEnd`
+	 *
+	 * @param {function} load
+	 * @param {Array<string>} files
+	 * @param {function} onEnd
+	 */
+	function loadEach(load, files, onEnd) {
+		let index = 0;
+		const next = () => (index < files.length ? load(files[index++], null, next) : onEnd());
+		next();
+	}
 	function loadLazy(onLoad) {
 		const usingEnglishProject = Boolean(Configs.get('usingEnglishProject', false));
 		loadFontFromClient('System/Font/');
@@ -184,20 +279,20 @@ export function createDBLoadPlan(DB, context) {
 				tryLoadLuaAliases(loadItemInfo, iteminfoNames, null, onLoad());
 			}
 
-			loadLuaTable(
+			loadLuaTableWithCustom(
 				[DB.LUA_PATH + 'datainfo/accessoryid.lub', DB.LUA_PATH + 'datainfo/accname.lub'],
 				'AccNameTable',
+				'accessory',
 				mergeAccessoryNames,
 				onLoad(),
-				null,
 				false
 			);
-			loadLuaTable(
+			loadLuaTableWithCustom(
 				[DB.LUA_PATH + 'datainfo/spriterobeid.lub', DB.LUA_PATH + 'datainfo/spriterobename.lub'],
 				'RobeNameTable',
+				'robe',
 				mergeRobeNames,
 				onLoad(),
-				null,
 				false
 			);
 			// Sky of each map (CMapSkyMgr: MapSkyData)
@@ -230,9 +325,10 @@ export function createDBLoadPlan(DB, context) {
 
 			if (PACKETVER.value >= 20141008) {
 				const onMonsterEnd = onLoad();
-				loadLuaTable(
+				loadLuaTableWithCustom(
 					[DB.LUA_PATH + 'datainfo/npcidentity.lub', DB.LUA_PATH + 'datainfo/jobname.lub'],
 					'JobNameTable',
+					'monster',
 					mergeMonsterNames,
 					function (success) {
 						if (!success) {
@@ -248,16 +344,15 @@ export function createDBLoadPlan(DB, context) {
 							);
 						});
 					},
-					null,
 					false
 				);
 			} else {
-				loadLuaTable(
+				loadLuaTableWithCustom(
 					[DB.LUA_PATH + 'datainfo/npcidentity.lub', DB.LUA_PATH + 'datainfo/jobname.lub'],
 					'JobNameTable',
+					'monster',
 					mergeMonsterNames,
 					onLoad(),
-					null,
 					false
 				);
 			}
@@ -277,8 +372,11 @@ export function createDBLoadPlan(DB, context) {
 				}
 			});
 
-			// Weapon tables
-			loadWeaponTable(DB.LUA_PATH + 'datainfo/weapontable.lub', null, onLoad());
+			// Weapon tables, then customLuaTables.weapon after the base, in order
+			const onWeaponEnd = onLoad();
+			loadWeaponTable(DB.LUA_PATH + 'datainfo/weapontable.lub', null, () =>
+				loadEach(loadWeaponTable, customLuaTables('weapon'), onWeaponEnd)
+			);
 
 			// Title tables
 			if (PACKETVER.value >= 20170208) {
@@ -289,7 +387,9 @@ export function createDBLoadPlan(DB, context) {
 			const onSkillLuaEnd = onLoad();
 			// Last, once SKID and the skill list are in: the skill casting info
 			// window's table, which clients ship from their 2025-07-16 build on.
-			const onSkillEnd = () => {
+			// Skill Lua finished: the mods' rows (customSkillId...), then the delay list
+			const onSkillEnd = () => loadCustomSkillTables(afterModSkills);
+			const afterModSkills = () => {
 				if (PACKETVER.value < 20250716) {
 					onSkillLuaEnd();
 					return;
@@ -461,13 +561,16 @@ export function createDBLoadPlan(DB, context) {
 
 			// EntitySignBoard
 			const onSignBoardEnd = onLoad();
+			// customSignBoardList: further signboard tables after the base, merged by cell
 			loadSignBoardList(DB.LUA_PATH + 'SignBoardList.lub', null, () => {
-				// this is not official, its a translation file
-				tryLoadLuaAliases(
+				loadEach(loadSignBoardList, customList('customSignBoardList'), () =>
+					// this is not official, its a translation file
+					tryLoadLuaAliases(
 					loadSignBoardData,
 					getSystemFileCandidates('System/Sign_Data.lub', usingEnglishProject),
 					null,
 					onSignBoardEnd
+				)
 				);
 			});
 
@@ -483,7 +586,10 @@ export function createDBLoadPlan(DB, context) {
 
 			// Quest: load standard rows first, then overlay English translations when enabled
 			// so server-specific or untranslated quest IDs are preserved under partial packs.
-			const onQuestEnd = onLoad();
+			const onQuestDone = onLoad();
+			// customQuestInfo: further quest tables after the base, in order: each registers
+			// its quests by id over what came before (add a quest, reword one)
+			const onQuestEnd = () => loadEach(loadQuestInfo, customList('customQuestInfo'), onQuestDone);
 			const standardQuestAliases = getSystemAliases('System/OngoingQuestInfoList.lub', false);
 			if (usingEnglishProject) {
 				const englishQuestAliases = getEnglishProjectAliases('System/OngoingQuestInfoList.lub');
@@ -498,11 +604,28 @@ export function createDBLoadPlan(DB, context) {
 
 			// Achievements
 			if (Configs.get('enableAchievements') && PACKETVER.value >= 20150513) {
+				// customAchievementInfo: further achievement tables after the base, in order
+				const onAchievementEnd = onLoad();
+				const loadAchievements = (filename, cb, done) => loadLuaValue(filename, 'achievement_tbl', cb, done);
 				tryLoadLuaAliases(
-					(filename, cb, done) => loadLuaValue(filename, 'achievement_tbl', cb, done),
+					loadAchievements,
 					getSystemFileCandidates('System/achievement_list.lub', usingEnglishProject),
 					mergeAchievements,
-					onLoad()
+					() =>
+						loadEach(
+							(filename, cb, done) => {
+								// Every table is read from the same Lua global, so a file that does
+								// not set it would hand back the table before it a second time.
+								try {
+									lua.doStringSync('achievement_tbl = nil');
+								} catch (error) {
+									console.error('[customAchievementInfo] ', error);
+								}
+								loadAchievements(filename, mergeAchievements, done);
+							},
+							customList('customAchievementInfo'),
+							onAchievementEnd
+						)
 				);
 			}
 
@@ -565,7 +688,7 @@ export function createDBLoadPlan(DB, context) {
 				DB.LUA_PATH,
 				PACKETVER.value,
 				Client.loadFile.bind(Client),
-				value => TextEncoding.decode(value, resolveUserCharpage()),
+				value => TextEncoding.decode(value, typeof resolveUserCharpage === 'function' ? resolveUserCharpage() : resolveUserCharpage),
 				Configs.get('itemPackageSupplement')
 			)
 				.then(setItemPackages)

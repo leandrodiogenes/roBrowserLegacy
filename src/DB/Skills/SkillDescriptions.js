@@ -1,3 +1,4 @@
+import { ModSkillDescription } from 'DB/Skills/ModSkillTables.js';
 import SkillInfo from 'DB/Skills/SkillInfo.js';
 import SKID from 'DB/Skills/SkillConst.js';
 
@@ -20,7 +21,8 @@ export function getSkillName(id) {
 }
 
 export function getSkillDescription(id) {
-	return SkillDescription[id] || '...';
+	// A mod's text first: the client's table can load after the mods' (ModSkillTables.js)
+	return ModSkillDescription[id] || SkillDescription[id] || '...';
 }
 
 export function mergeSkillIds(json) {

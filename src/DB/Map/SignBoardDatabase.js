@@ -185,8 +185,17 @@ export function createSignBoardDatabase(getUserCharpage) {
 						console.log('Loaded "' + filename + '" from parsed cache.');
 					}
 
+					// Merged by cell over what came before: customSignBoardList's tables load after
+					// the base, and a sign on a cell that already has one replaces it, so a mod can
+					// put an icon over its own NPC without carrying the whole table. Copied, never
+					// the parsed table itself, which the parsed-table cache may keep.
 					if (parsedTable) {
-						SignBoardTable = parsedTable;
+						for (const mapname of Object.keys(parsedTable)) {
+							const map = (SignBoardTable[mapname] = Object.assign({}, SignBoardTable[mapname]));
+							for (const x of Object.keys(parsedTable[mapname])) {
+								map[x] = Object.assign({}, map[x], parsedTable[mapname][x]);
+							}
+						}
 					}
 				} catch (error) {
 					console.error('[loadSignBoardList] Error: ', error);

@@ -116,7 +116,7 @@ StatusIcons.clean = function clean() {
 
 /**
  * Status icons a mod gives its own statuses: servers keep these numbers for
- * mods (DB/Status/StateIconMods.js), and send the status's stacks as val1.
+ * mods (DB/Status/StatusInfoLoader.js), and send the status's stacks as val1.
  */
 const MOD_ICON_FIRST = 20000;
 const MOD_ICON_LAST = 22999;
