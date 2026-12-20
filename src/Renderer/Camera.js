@@ -412,6 +412,11 @@ class Camera {
 		} else {
 			max = DB.isIndoor(this.currentMap) ? C_CLIENT_BASE_DISTANCE : this.clientFarDistance();
 		}
+		// The player may let the camera go farther than the client does (Graphics Settings > Advanced)
+		const farthest = Number(Preferences.maxDistance) || 0;
+		if (farthest > max) {
+			max = farthest;
+		}
 		const distance = this.zoomFinal / C_CLIENT_DISTANCE;
 		this.zoomFinal = Math.min(Math.max(distance, min), max) * C_CLIENT_DISTANCE;
 	}

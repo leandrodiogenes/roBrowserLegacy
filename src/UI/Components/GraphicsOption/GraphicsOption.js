@@ -13,6 +13,7 @@ import Configs from 'Core/Configs.js';
 import Context from 'Core/Context.js';
 import Preferences from 'Core/Preferences.js';
 import GraphicsSettings from 'Preferences/Graphics.js';
+import CameraPreferences from 'Preferences/Camera.js';
 import MapPreferences from 'Preferences/Map.js';
 import Renderer from 'Renderer/Renderer.js';
 import UIManager from 'UI/UIManager.js';
@@ -118,6 +119,9 @@ GraphicsOption.init = function init() {
 	bindChange('.occluderFadeOpacity', onUpdateOccluderFadeOpacity);
 	bindChange('.occluderFadeRadius', onUpdateOccluderFadeRadius);
 
+	// How far the camera zooms out
+	bindChange('.cameraMaxDistance', onUpdateCameraMaxDistance);
+
 	this.draggable('.titlebar');
 };
 
@@ -165,6 +169,9 @@ GraphicsOption.onAppend = function onAppend() {
 	root.querySelector('.occluderFade').value = GraphicsSettings.occluderFade;
 	root.querySelector('.occluderFadeOpacity').value = GraphicsSettings.occluderFadeOpacity;
 	root.querySelector('.occluderFadeRadius').value = GraphicsSettings.occluderFadeRadius;
+
+	// How far the camera zooms out
+	root.querySelector('.cameraMaxDistance').value = String(Number(CameraPreferences.maxDistance) || 0);
 };
 
 /**
@@ -422,6 +429,14 @@ function onUpdateOccluderFadeOpacity() {
 function onUpdateOccluderFadeRadius() {
 	GraphicsSettings.occluderFadeRadius = parseFloat(this.value);
 	GraphicsSettings.save();
+}
+
+/**
+ * The farthest the camera zooms out (Camera.clampClientZoom); 0 is the client's own ranges
+ */
+function onUpdateCameraMaxDistance() {
+	CameraPreferences.maxDistance = parseInt(this.value, 10) || 0;
+	CameraPreferences.save();
 }
 
 function onResetToDefaults() {

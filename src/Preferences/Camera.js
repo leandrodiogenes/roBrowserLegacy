@@ -19,7 +19,10 @@ export default Preferences.get(
 		smooth: true,
 		zoom: 125.0,
 		// TT_QUAKE_ON_OFF (/quake): screen quakes, on by default as in the client's GameSettings.lub
-		quake: true
+		quake: true,
+		// The farthest the camera zooms out, in client distance units; 0 keeps the client's own ranges
+		// (Camera.clampClientZoom). Graphics Settings > Advanced.
+		maxDistance: 0
 	},
 	1.1
 );
