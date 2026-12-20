@@ -121,6 +121,9 @@ GraphicsOption.init = function init() {
 
 	// How far the camera zooms out
 	bindChange('.cameraMaxDistance', onUpdateCameraMaxDistance);
+	root.querySelector('.cameraMaxDistance')?.addEventListener('input', function () {
+		showCameraMaxDistance(root, parseInt(this.value, 10));
+	});
 
 	this.draggable('.titlebar');
 };
@@ -171,7 +174,9 @@ GraphicsOption.onAppend = function onAppend() {
 	root.querySelector('.occluderFadeRadius').value = GraphicsSettings.occluderFadeRadius;
 
 	// How far the camera zooms out
-	root.querySelector('.cameraMaxDistance').value = String(Number(CameraPreferences.maxDistance) || 0);
+	const farthest = Number(CameraPreferences.maxDistance) || 0;
+	root.querySelector('.cameraMaxDistance').value = String(Math.max(farthest, CAMERA_SLIDER_OFFICIAL));
+	showCameraMaxDistance(root, farthest);
 };
 
 /**
@@ -432,11 +437,30 @@ function onUpdateOccluderFadeRadius() {
 }
 
 /**
+ * The camera distance slider's left end: the client's own outdoor farthest (400), saved as 0 ("Official")
+ */
+const CAMERA_SLIDER_OFFICIAL = 400;
+
+/**
  * The farthest the camera zooms out (Camera.clampClientZoom); 0 is the client's own ranges
  */
 function onUpdateCameraMaxDistance() {
-	CameraPreferences.maxDistance = parseInt(this.value, 10) || 0;
+	const value = parseInt(this.value, 10) || 0;
+	CameraPreferences.maxDistance = value > CAMERA_SLIDER_OFFICIAL ? value : 0;
 	CameraPreferences.save();
+	showCameraMaxDistance(GraphicsOption.getRoot(), CameraPreferences.maxDistance);
+}
+
+/**
+ * The slider's number, beside it
+ * @param {ParentNode} root
+ * @param {number} value
+ */
+function showCameraMaxDistance(root, value) {
+	const label = root.querySelector('.cameraMaxDistanceValue');
+	if (label) {
+		label.textContent = value > CAMERA_SLIDER_OFFICIAL ? String(value) : 'Official';
+	}
 }
 
 function onResetToDefaults() {
