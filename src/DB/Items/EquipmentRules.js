@@ -1,4 +1,3 @@
-import ShieldJobTable from 'DB/Jobs/ShieldJobTable.js';
 import JobId from 'DB/Jobs/JobConst.js';
 import WeaponType from 'DB/Items/WeaponType.js';
 import { getWeaponType, getAttackSlice } from 'DB/Items/WeaponQueries.js';
@@ -1044,8 +1043,7 @@ export function createEquipmentRules(DB, SexTable) {
 				return null;
 			}
 
-			// A mounted rider's shield is drawn from the job it mounted from
-			const baseClass = ShieldJobTable[job] || ShieldJobTable[0];
+			const baseClass = WeaponJobTable[job] || WeaponJobTable[0];
 			const viewId = DB.getShieldViewID(id);
 
 			// The original client first tries an item-specific sprite when that job

@@ -1,4 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+// Imports the upstream merge brought in that this test does not use
+vi.mock('Audio/BGM.js', () => ({ default: { play() {}, stop() {}, setVolume() {}, volume: 1 } }));
+vi.mock('Controls/ProcessCommand.js', () => ({ default: { processCommand() { return false; } } }));
+vi.mock('UI/Components/SlotMachine/SlotMachine.js', () => ({ default: {} }));
+vi.mock('Engine/MapEngine/CameraInfo.js', () => ({ default: () => {} }));
 
 // Changing job redraws the Basic Information window, and the redraw used to
 // show the level the character had before: novice to any first job read "Job
@@ -109,7 +114,8 @@ describe('changing job', () => {
 			joblevel: 10,
 			money: 5,
 			display: { name: 'Tester' },
-			life: { hp: -1, sp: -1, ap: -1, hp_max: -1, sp_max: -1, ap_max: -1, update: vi.fn() }
+			life: { hp: -1, sp: -1, ap: -1, hp_max: -1, sp_max: -1, ap_max: -1, update: vi.fn() },
+			aura: { load: vi.fn() }
 		};
 		MainEngine();
 		EntityEngine();

@@ -1,4 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+// Imports the upstream merge brought in that this test does not use
+vi.mock('Audio/SoundManager.js', () => ({ default: { play() {}, stop() {}, setVolume() {}, volume: 1 } }));
+vi.mock('Audio/BGM.js', () => ({ default: { play() {}, stop() {}, setVolume() {}, volume: 1 } }));
+vi.mock('Controls/ProcessCommand.js', () => ({ default: { processCommand() { return false; } } }));
+vi.mock('UI/Components/SlotMachine/SlotMachine.js', () => ({ default: {} }));
+vi.mock('Engine/MapEngine/CameraInfo.js', () => ({ default: () => {} }));
+vi.mock('UI/Components/MiniMap/MiniMap.js', () => ({ default: { getUI: () => ({ addNpcMark() {}, removeNpcMark() {} }) } }));
 
 const mocks = vi.hoisted(() => {
 	class MockGUIComponent {
@@ -46,7 +53,7 @@ vi.mock('DB/DBManager.js', () => ({ default: {} }));
 vi.mock('Network/NetworkManager.js', () => ({ default: { hookPacket: vi.fn() } }));
 vi.mock('Network/PacketStructure.js', () => ({ default: { ZC: {} } }));
 vi.mock('Core/Client.js', () => ({ default: { loadFile: vi.fn() } }));
-vi.mock('Core/Configs.js', () => ({ default: {} }));
+vi.mock('Core/Configs.js', () => ({ default: { get: (_k, d) => d } }));
 vi.mock('Network/PacketVerManager.js', () => ({ default: {} }));
 vi.mock('UI/Components/PackageSelection/PackageSelection.js', () => ({ default: {} }));
 vi.mock('UI/Components/CartItems/CartItems.js', () => ({ default: {} }));

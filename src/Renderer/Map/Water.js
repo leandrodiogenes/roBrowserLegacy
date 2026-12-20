@@ -120,6 +120,7 @@ function init(gl, water) {
 			waveSpeed: zone.waveSpeed,
 			wavePitch: zone.wavePitch,
 			animSpeed: zone.animSpeed,
+			type: zone.type,
 			first: ranges[i] ? ranges[i][0] : 0,
 			count: ranges[i] ? ranges[i][1] : 0,
 			textures: byType.get(zone.type) || []
@@ -239,11 +240,23 @@ function free(gl) {
  * @return {boolean}
  */
 function isSubmerged(x, y) {
-	if (!_vertCount) {
+	const zone = mainZone();
+	if (!_vertCount || !zone) {
 		return false;
 	}
 
-	return -Altitude.getCellHeight(x, y) > _waterLevel - _waveHeight;
+	return -Altitude.getCellHeight(x, y) > zone.level - zone.waveHeight;
+}
+
+/**
+ * The map's water for what asks about one level (isSubmerged, state): its first
+ * zone. A map has one unless its RSW lists several (2.6 and later), and those
+ * share one level in the maps that have them.
+ *
+ * @return {?object}
+ */
+function mainZone() {
+	return _zones.length ? _zones[0] : null;
 }
 
 /**
@@ -263,20 +276,23 @@ function hasWater() {
  * (MapHooks): the mesh (x, y, z, u, v per vertex), the 32 animation frames,
  * and the map's wave settings. Null with no water.
  */
-function state() {
-	if (!_vertCount) {
+function waterState() {
+	const zone = mainZone();
+	if (!_vertCount || !zone) {
 		return null;
 	}
 	return {
 		buffer: _buffer,
 		vertCount: _vertCount,
-		textures: _textures,
-		level: _waterLevel,
-		waveHeight: _waveHeight,
-		waveSpeed: _waveSpeed,
-		wavePitch: _wavePitch,
-		animSpeed: _animSpeed,
-		opacity: _waterOpacity
+		textures: zone.textures,
+		level: zone.level,
+		waveHeight: zone.waveHeight,
+		waveSpeed: zone.waveSpeed,
+		wavePitch: zone.wavePitch,
+		animSpeed: zone.animSpeed,
+		// the client draws lava (type 4) and the type 6 water opaque
+		opacity: zone.type !== 4 && zone.type !== 6 ? 0.8 : 1.0,
+		zones: _zones
 	};
 }
 
@@ -286,6 +302,6 @@ export default {
 	render: render,
 	isSubmerged: isSubmerged,
 	hasWater: hasWater,
-	state: state,
+	state: waterState,
 	zoneState: zoneState
 };

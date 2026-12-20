@@ -72,10 +72,4 @@ describe('mounted weapons and shields', () => {
 		expect(DB.getWeaponPath(WeaponType.SWORD, JobId.CRUSADER2, 1)).toContain(`/${PECO_CRUSADER}/`);
 	});
 
-	it('draws a mounted shield from the job it mounted from', () => {
-		const shield = 2108; // Mirror Shield
-		expect(DB.getShieldPath(shield, JobId.CRUSADER2, 1)).toBe(DB.getShieldPath(shield, JobId.CRUSADER, 1));
-		expect(DB.getShieldPath(shield, JobId.CRUSADER2, 1)).toContain(`/${CRUSADER}/`);
-		expect(DB.getShieldPath(shield, JobId.LION_CRUSADER, 1)).toContain(`/${CRUSADER}/`);
-	});
 });

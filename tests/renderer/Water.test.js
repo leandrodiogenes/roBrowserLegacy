@@ -7,7 +7,8 @@ const mocks = vi.hoisted(() => ({
 	},
 	webgl: {
 		createShaderProgram: vi.fn(() => ({})),
-		texture: vi.fn()
+		texture: vi.fn(),
+		worldTexture: vi.fn()
 	}
 }));
 

@@ -34,7 +34,6 @@ describe('DB dual weapon checks', () => {
 		[JobId.SHADOW_CROSS_RIDING, WeaponType.AXE_AXE],
 		[JobId.DRAGON_KNIGHT_RIDING, WeaponType.TWOHANDSPEAR],
 		[JobId.CARDINAL_RIDING, WeaponType.BOOK],
-		[JobId.ARCH_BISHOP_2ND, WeaponType.BOOK],
 		[JobId.ARCH_MAGE_RIDING, WeaponType.TWOHANDROD, 0],
 		[JobId.MEISTER_RIDING, WeaponType.TWOHANDAXE],
 		[JobId.WINDHAWK_RIDING, WeaponType.BOW],

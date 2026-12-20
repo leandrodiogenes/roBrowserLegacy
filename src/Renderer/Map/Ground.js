@@ -531,7 +531,7 @@ function getHeightAboveGround(x, y) {
  * The ground's texture atlas and lightmap, for things drawn on the ground
  * that should take its colour and its light (MapHooks).
  */
-function textures() {
+function groundTextures() {
 	return { atlas: _textureAtlas, lightmap: _lightmap };
 }
 
@@ -540,6 +540,6 @@ export default {
 	free: free,
 	render: render,
 	getShadowFactor: getShadowFactor,
-	textures: textures,
+	textures: groundTextures,
 	getLighting: getLighting
 };

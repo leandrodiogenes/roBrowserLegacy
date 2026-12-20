@@ -229,6 +229,8 @@ export function setupMouseMode(component) {
 	}
 
 	if (component.mouseMode !== MouseMode.CROSS) {
+		// A UI press must not reach the map, even if an older hover guard restored intersection.
+		element.addEventListener('mousedown', event => event.stopPropagation());
 		element.addEventListener('touchstart', e => e.stopImmediatePropagation());
 	}
 	// Shadow DOM cursor events (clickable hover detection)
