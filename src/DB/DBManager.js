@@ -21,6 +21,8 @@ import { createItemLink, parseItemLink, getItemNameFromLink } from 'DB/Items/Ite
 import { formatUnixDate, formatMsgToHtml } from 'DB/System/Formatting.js';
 import ExternalSettings from 'DB/System/ExternalSettings.js';
 import ParsedTableCache from 'DB/Loaders/ParsedTableCache.js';
+import BodyFallbackTable from 'DB/Monsters/BodyFallbackTable.js';
+import { getItemPackage } from 'DB/Items/ItemPackages.js';
 
 // Sex-specific asset path components.
 
@@ -1299,6 +1301,91 @@ class DB {
 	 */
 	static getExternalSettings() {
 		return ExternalSettings;
+	}
+
+	/**
+	 * Bodies to draw when the client's data lacks this one's file.
+	 *
+	 * The client's data can lack a file its own tables still name (iRO 2026-09
+	 * dropped 4_m_drzonda01, the Zonda teleporters). An NPC or monster is never
+	 * left without a body: first the stand-ins BodyFallbackTable lists for that
+	 * id, then the body getBodyPath already draws for an id it does not know
+	 * (1_ETC_01 for an NPC), or for a monster the Poring a missing 3D model gets.
+	 * Players, homunculi and mercenaries get none.
+	 *
+	 * @param {number|string} id entity
+	 * @param {boolean} sex
+	 * @return {Array<string>} paths without extension, never the body's own
+	 */
+	static getBodyFallbackPaths(id, sex) {
+		const own = DB.getBodyPath(id, sex);
+		if (!own || DB.isPlayer(id) || DB.isHomunculus(id) || DB.isMercenary(id) || typeof id !== 'number') {
+			return [];
+		}
+
+		const ids = (BodyFallbackTable[id] || []).concat(DB.isNPC(id) ? 46 : 1002);
+		const paths = [];
+
+		for (const alt of ids) {
+			const path = DB.getBodyPath(alt, sex);
+			if (path && path !== own && !/\.gr2$/i.test(path) && !paths.includes(path)) {
+				paths.push(path);
+			}
+		}
+
+		return paths;
+	}
+
+	/** Selection groups supplied by the client's package table (and the app's supplement). */
+	static getItemPackage(itemid) {
+		return getItemPackage(itemid);
+	}
+
+	/**
+	 * The headgear and garment tables, which the character select needs before the
+	 * rest of the database. Resolves once the database has loaded.
+	 *
+	 * @return {Promise<void>}
+	 */
+	static loadLookTables() {
+		return new Promise(resolve => {
+			if (DB.isLoaded) {
+				resolve();
+				return;
+			}
+			const timer = setInterval(() => {
+				if (DB.isLoaded) {
+					clearInterval(timer);
+					resolve();
+				}
+			}, 200);
+		});
+	}
+
+	/**
+	 * Convert the tags item descriptions carry into HTML, on text that has
+	 * already been escaped. Each is <TAG>shown text<INFO>data</INFO></TAG>:
+	 * NAVI becomes a .navi-link (data-navi-info, data-navi-name); URL and
+	 * TIPBOX, which roBrowser has nowhere to open, keep their text. Anything
+	 * else in angle brackets, such as "Energy <Guardian Dragon>", stays text.
+	 *
+	 * @param {string} html - escaped description
+	 * @returns {string} html with the tags converted
+	 */
+	static formatDescriptionTags(html) {
+		return html.replace(
+			/&lt;(NAVI|URL|TIPBOX)&gt;([\s\S]*?)&lt;INFO&gt;([\s\S]*?)&lt;\/INFO&gt;&lt;\/\1&gt;/g,
+			(match, tag, text, info) => {
+				if (tag !== 'NAVI') {
+					return text;
+				}
+				// A colour code in the tag (^4D4DFF[Battle Trainer Subino]^000000)
+				// is formatted here, so its spans close inside the link, and kept
+				// out of the attributes, where formatMsgToHtml would write markup.
+				const attr = value => value.replace(/\^[0-9a-fA-F]{6}/g, '').replace(/"/g, '&quot;');
+				return `<span class="navi-link" data-navi-info="${attr(info)}" data-navi-name="${attr(text)}">${DB.formatMsgToHtml(text)}</span>`;
+			}
+		);
 	}
 }
 

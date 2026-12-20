@@ -129,3 +129,25 @@ export async function loadItemPackages(lua, luaPath, packetver, loadFile, decode
 	}
 	return packages;
 }
+
+/** The packages loadItemPackages last read, by box id (DB.getItemPackage). */
+let _loaded = new Map();
+
+/**
+ * Keep the packages a load produced
+ *
+ * @param {Map} packages
+ */
+export function setItemPackages(packages) {
+	_loaded = packages instanceof Map ? packages : new Map();
+}
+
+/**
+ * Selection groups the client's package table (and the app's supplement) give a box
+ *
+ * @param {number} itemid
+ * @return {Array}
+ */
+export function getItemPackage(itemid) {
+	return _loaded.get(itemid) || [];
+}

@@ -1,3 +1,7 @@
+import Client from 'Core/Client.js';
+import TextEncoding from 'Utils/CodepageManager.js';
+import { lua } from 'DB/Loaders/LuaRuntime.js';
+import { loadItemPackages, setItemPackages } from 'DB/Items/ItemPackages.js';
 import MapSkyData from 'DB/Effects/MapSkyData.js';
 import RobeLayer from 'DB/Items/RobeLayer.js';
 import DoramItemOffset from 'DB/Items/DoramItemOffset.js';
@@ -550,6 +554,24 @@ export function createDBLoadPlan(DB, context) {
 		// ExternalSettings (max level & aura tables from service_korea/externalsettings_kr.lub)
 		ExternalSettings.reset();
 		loadExternalSettings(DB.LUA_PATH + 'service_korea/externalsettings_kr.lub', null, onLoad());
+
+		// The boxes the inventory opens its own selection for (PackageSelection): the client's
+		// package tables plus the supplement the app writes into the config (itemPackageSupplement)
+		setItemPackages(new Map());
+		if (PACKETVER.value >= 20220216) {
+			const onPackages = onLoad();
+			loadItemPackages(
+				lua,
+				DB.LUA_PATH,
+				PACKETVER.value,
+				Client.loadFile.bind(Client),
+				value => TextEncoding.decode(value, resolveUserCharpage()),
+				Configs.get('itemPackageSupplement')
+			)
+				.then(setItemPackages)
+				.catch(error => console.error('[ItemPackages] ', error))
+				.finally(onPackages);
+		}
 
 		// Selectable package boxes (CSelectPackageItemMgr::LoadScript), sent back with CZ_USE_PACKAGEITEM
 		SelectPackageItemTable.fill(null);
