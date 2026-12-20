@@ -6,7 +6,6 @@ vi.stubGlobal('localStorage', { getItem: key => state.storage.get(key) ?? null, 
 vi.mock('Core/Client.js', () => ({ default: { loadFile: (_path, done) => done?.('') } }));
 vi.mock('DB/DBManager.js', () => ({ default: { INTERFACE_PATH: '', getItemInfo: () => ({ identifiedResourceName: 'item', unidentifiedResourceName: 'item' }), getMessage: id => String(id), getItemName: item => String(item.ITID) } }));
 vi.mock('Network/NetworkManager.js', () => ({ default: { sendPacket: packet => state.sent.push(packet), hookPacket: (type, callback) => state.hooks.set(type, callback) } }));
-vi.mock('Engine/MapEngine/StoreSearch.js', () => ({ canOpenSearchStore: () => true, onSearchStoreOpened() {} }));
 vi.mock('Renderer/Renderer.js', () => ({ default: { width: 1200, height: 800 } }));
 vi.mock('UI/CursorManager.js', () => ({ default: { setType() {}, ACTION: { DEFAULT: 0 } } }));
 vi.mock('Renderer/EntityManager.js', () => ({ default: { get: () => null, setOverEntity() {} } }));

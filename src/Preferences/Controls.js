@@ -20,6 +20,8 @@ export default Preferences.get(
 		noshift: false,
 		snap: false,
 		itemsnap: false,
+		quickspell: false,
+		quickspell2: false,
 		/* Joystick */
 		attackTargetMode: 0,
 		joyCycleMode: 0, // target category (D-pad up/down): 0 mobs, 1 items, 2 mobs+items (legacy), 3 NPCs/portals, 4 support, 5 players, 6 NPCs/portals + players

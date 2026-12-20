@@ -2,9 +2,9 @@
 precision highp float;
 
 in vec2 vTextureCoord;
+in vec4 vSpriteColor;
 out vec4 fragColor;
 
-uniform vec4 uSpriteColor;
 uniform sampler2D uDiffuse;
 
 uniform bool  uFogUse;
@@ -19,14 +19,14 @@ void main(void) {
 	if ( texel.a == 0.0 || (texel.r == 0.0 && texel.g == 0.0 && texel.b == 0.0) ) {
 		discard;
 	}
-	fragColor = texel * uSpriteColor;
+	fragColor = texel * vSpriteColor;
 	if ( fragColor.a == 0.0 ) {
 		discard;
 	}
 
 	if ( uFogUse ) {
 		float depth     = gl_FragCoord.z / gl_FragCoord.w;
-		float fogFactor = smoothstep( uFogNear, uFogFar, depth );
+		float fogFactor = clamp((depth - uFogNear) / max(uFogFar - uFogNear, 0.0001), 0.0, 1.0);
 		fragColor    = mix( fragColor, vec4( uFogColor, fragColor.w ), fogFactor );
 	}
 }

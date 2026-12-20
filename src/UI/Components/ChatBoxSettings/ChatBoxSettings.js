@@ -97,6 +97,35 @@ ChatBoxSettings.init = function init() {
 };
 
 /**
+ * @returns {Array<number>} the id of every filter in the list
+ */
+function filterIds() {
+	const buttons = ChatBoxSettings.getRoot().querySelectorAll('.listoption button');
+	return Array.from(buttons, btn => parseInt(btn.getAttribute('data-id'), 10));
+}
+
+/**
+ * @returns {boolean} every filter of the active tab is on
+ */
+function isAllOn() {
+	const optList = ChatBoxSettings.tabOption[ChatBoxSettings.activeTab] || [];
+	return filterIds().every(id => optList.includes(id));
+}
+
+/**
+ * Tick the "All on" box when every filter of the active tab is on
+ */
+function updateAllOn() {
+	const box = ChatBoxSettings.getRoot().querySelector('.footer-opt .allon');
+	if (!box) {
+		return;
+	}
+	Client.loadFile(`${DB.INTERFACE_PATH}checkbox_${isAllOn() ? 1 : 0}.bmp`, data => {
+		box.style.backgroundImage = `url(${data})`;
+	});
+}
+
+/**
  * Once in HTML
  */
 ChatBoxSettings.onAppend = function onAppend() {

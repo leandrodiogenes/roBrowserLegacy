@@ -29,14 +29,18 @@
 
 import Client from 'Core/Client.js';
 import DB from 'DB/DBManager.js';
-import ShadowTable from 'DB/Monsters/ShadowTable.js';
+import ShadowFactor from 'DB/Monsters/ShadowFactor.js';
+import RobeLayer from 'DB/Items/RobeLayer.js';
+import { spriteScale } from 'DB/Jobs/JobClassification.js';
 import MountTable from 'DB/Jobs/MountTable.js';
-import AllMountTable from 'DB/Jobs/AllMountTable.js';
+import AllMountTable, { getAllRidingJob } from 'DB/Jobs/AllMountTable.js';
 import EntityAction from './EntityAction.js';
 import PACKETVER from 'Network/PacketVerManager.js';
 import JobConst from 'DB/Jobs/JobConst.js';
 import GR2ModelRenderer from 'Renderer/GR2/GR2ModelRenderer.js';
 import Session from 'Engine/SessionStorage.js';
+import { clientBodyPalette } from 'DB/Jobs/ClientBodyPalette.js';
+import MonsterSizeEffect from 'DB/Monsters/MonsterSizeEffect.js';
 
 // Client directory the GR2 3D-mob models resolve against (GR2ModelRenderer fetches from here).
 const GR2_MODEL_ROOT = 'data/model/3dmob/';
@@ -44,6 +48,39 @@ const GR2_MODEL_ROOT = 'data/model/3dmob/';
 // Stand-in when a .gr2 model is absent from the GRF: render the Poring sprite instead of nothing
 // (job 1002). Consumed only after GR2ModelRenderer.isMissing flags the path (see UpdateBody).
 const GR2_FALLBACK_JOB = 1002;
+const MOUNTED_SPRITE_JOBS = new Set([...Object.values(MountTable), ...Object.values(AllMountTable)]);
+
+const CLASS_EQUIPMENT_EFFECTS = new Map([
+	[JobConst.TAEKWON, 1],
+	[JobConst.STAR, 1],
+	[JobConst.STAR2, 1],
+	[JobConst.TAEKWON_B, 1],
+	[JobConst.STAR_B, 1],
+	[JobConst.STAR2_B, 1],
+	[JobConst.STAR_EMPEROR, 1],
+	[JobConst.STAR_EMPEROR_B, 1],
+	[JobConst.STAR_EMPEROR2, 1],
+	[JobConst.STAR_EMPEROR2_B, 1],
+	[JobConst.SKY_EMPEROR, 1],
+	[JobConst.SKY_EMPEROR2, 1],
+	[JobConst.RANGER2, 0],
+	[JobConst.RANGER2_H, 0],
+	[JobConst.RANGER2_B, 0],
+	[JobConst.WINDHAWK, 0],
+	[JobConst.MECHANIC, 0],
+	[JobConst.MECHANIC_H, 0],
+	[JobConst.MECHANIC_B, 0],
+	[JobConst.MEISTER, 0],
+	[JobConst.MEISTER_RIDING, 0],
+	[JobConst.MEISTER2, 0]
+]);
+
+function getClassEquipmentEffectPath(job, sex) {
+	if (!CLASS_EQUIPMENT_EFFECTS.has(job)) {
+		return null;
+	}
+	return DB.getWeaponEffectPath(-1, job, sex, CLASS_EQUIPMENT_EFFECTS.get(job));
+}
 
 /**
  * Load the first body in `paths` whose .spr and .act both load, and call onload
@@ -54,7 +91,7 @@ const GR2_FALLBACK_JOB = 1002;
  * @param {function} onload - called once, with the path that loaded
  * @param {object} args - Client.loadFile arguments for the .spr
  */
-function loadBody(paths, onload, args) {
+function loadBody(paths, onload, args, firstAct) {
 	let index = 0;
 
 	const attempt = () => {
@@ -78,7 +115,8 @@ function loadBody(paths, onload, args) {
 			}
 		};
 
-		Client.loadFile(path + '.act', done, fail);
+		// The first path may pair its sprite with another action file (a companion)
+		Client.loadFile((current === 0 && firstAct ? firstAct : path) + '.act', done, fail);
 		// A failure already known (the .act) answers at once: skip the .spr then.
 		if (current === index) {
 			Client.loadFile(path + '.spr', done, fail, args);
@@ -110,32 +148,13 @@ function View() {
 	this.head = new ViewFiles();
 	this.weapon = new ViewFiles();
 	this.weapon_trail = new ViewFiles();
+	this.weapon_effect = new ViewFiles();
 	this.shield = new ViewFiles();
 	this.accessory = new ViewFiles();
 	this.accessory2 = new ViewFiles();
 	this.accessory3 = new ViewFiles();
 	this.robe = new ViewFiles();
 	this.shadow = new ViewFiles('data/sprite/shadow.spr', 'data/sprite/shadow.act');
-
-	this.cart = [];
-	//Super novice
-	this.cart[0] = new ViewFiles(DB.getCartPath(0) + '.spr', DB.getCartPath(0) + '.act');
-
-	this.cart[1] = new ViewFiles(DB.getCartPath(1) + '.spr', DB.getCartPath(1) + '.act');
-	this.cart[2] = new ViewFiles(DB.getCartPath(2) + '.spr', DB.getCartPath(2) + '.act');
-	this.cart[3] = new ViewFiles(DB.getCartPath(3) + '.spr', DB.getCartPath(3) + '.act');
-	this.cart[4] = new ViewFiles(DB.getCartPath(4) + '.spr', DB.getCartPath(4) + '.act');
-	this.cart[5] = new ViewFiles(DB.getCartPath(5) + '.spr', DB.getCartPath(5) + '.act');
-	this.cart[6] = new ViewFiles(DB.getCartPath(6) + '.spr', DB.getCartPath(6) + '.act');
-	this.cart[7] = new ViewFiles(DB.getCartPath(7) + '.spr', DB.getCartPath(7) + '.act');
-	this.cart[8] = new ViewFiles(DB.getCartPath(8) + '.spr', DB.getCartPath(8) + '.act');
-	this.cart[9] = new ViewFiles(DB.getCartPath(9) + '.spr', DB.getCartPath(9) + '.act');
-	this.cart[10] = new ViewFiles(DB.getCartPath(10) + '.spr', DB.getCartPath(10) + '.act');
-	this.cart[11] = new ViewFiles(DB.getCartPath(11) + '.spr', DB.getCartPath(11) + '.act');
-	this.cart[12] = new ViewFiles(DB.getCartPath(12) + '.spr', DB.getCartPath(12) + '.act');
-	this.cart[13] = new ViewFiles(DB.getCartPath(13) + '.spr', DB.getCartPath(13) + '.act');
-
-	this.cart_shadow = new ViewFiles('data/sprite/shadow.spr', 'data/sprite/shadow.act');
 }
 
 /**
@@ -241,6 +260,77 @@ function refreshHeadState() {
  *
  * @param {number} job id
  */
+/** CGameActor::madogearType for the Mado armour (EFST_MADOGEAR_TYPE) */
+const MADOGEAR_TYPE_ARMOR = 2;
+
+/**
+ * CPc::SetSprJob: in the Mado armour the Madogear's shadow is 1.5 (1.12 for the baby's) in place of
+ * the lua's ReqshadowFactor
+ *
+ * @param {number} job the job drawn (the Madogear's)
+ * @param {number} madogearType
+ * @param {number} size the lua's shadow size
+ * @returns {number}
+ */
+export function madogearShadowSize(job, madogearType, size) {
+	if ((madogearType | 0) !== MADOGEAR_TYPE_ARMOR) {
+		return size;
+	}
+	switch (job) {
+		case JobConst.MECHANIC2:
+		case JobConst.MECHANIC2_H:
+		case JobConst.MEISTER2:
+			return 1.5;
+		case JobConst.MECHANIC2_B:
+			return 1.12;
+		default:
+			return size;
+	}
+}
+
+/**
+ * Replaces the last `from` in a file name (std::string::rfind, as the client renames), case-insensitively.
+ *
+ * @param {string} name
+ * @param {string} from
+ * @param {string} to
+ * @returns {string}
+ */
+function replaceLast(name, from, to) {
+	const at = name.toLowerCase().lastIndexOf(from.toLowerCase());
+	return at === -1 ? name : name.slice(0, at) + to + name.slice(at + from.length);
+}
+
+/**
+ * CPlayer::LoadEquip and EquipmentResourceMgr::GetBodyPalName: with the Mado armour the Madogear's body and
+ * its palette are the armour's, MEISTER_MADOGEAR1 made MEISTER_MADOGEAR2 (the Meister) and 마도기어_ made
+ * 마도아머_ (the Mechanic) wherever the name has it (the Mechanic's palette is 미케닉_마도기어_<sex>_<n>)
+ *
+ * @param {string} path body or body palette path
+ * @returns {string} the armour's path, or the same path for any other body
+ */
+export function madogearArmorPath(path) {
+	const cut = path.lastIndexOf('/') + 1;
+	let name = path.slice(cut);
+	name = replaceLast(name, 'meister_madogear1', 'meister_madogear2');
+	name = replaceLast(name, '\xb8\xb6\xb5\xb5\xb1\xe2\xbe\xee_', '\xb8\xb6\xb5\xb5\xbe\xc6\xb8\xd3_');
+	return path.slice(0, cut) + name;
+}
+
+/**
+ * Whether a loaded body is still the one to draw: the effective job's, or the mount's. A Werewolf or
+ * Wereraptor on a cash mount draws the Druid's riding body (CPc::LoadEquip swaps in GetRidingJob of the
+ * form) while its effective job stays the form.
+ *
+ * @param {number} job the job the body was loaded for
+ * @param {number} effectiveJob getEffectiveJob now
+ * @param {number} costume the entity's costume (a mount's look) now
+ * @returns {boolean}
+ */
+export function isBodyToDraw(job, effectiveJob, costume) {
+	return job === effectiveJob || (!!costume && job === costume);
+}
+
 function UpdateBody(job) {
 	let baseJob;
 	// Capture sequence number for stale callback detection
@@ -294,17 +384,28 @@ function UpdateBody(job) {
 
 	if (this.costume) {
 		job = this.costume;
+	} else if (isTransformation) {
+		// a form (Werewolf, Wereraptor, a monster) still on: called with the base job, as getting off a cash mount
+		// does (EntityState's all-riding setter), the body is the form's, not the job's
+		job = this._effectiveJob;
 	}
 
 	// Resize character
-	this.xSize = this.ySize = DB.isBaby(job) ? 4 : 5;
+	// The client's sprite scale for this job (CSession::GetSkillFactor): 0.75, 0.8 or 0.82 for babies
+	this._jobSpriteScale = spriteScale(job);
+	// a champion's size multiplies the sprite's distance scale (CRenderObject::DrawSprite: 0 changes nothing)
+	this._championSize = MonsterSizeEffect.getSize(job) || 1;
+	this.xSize = this.ySize = 5 * this._jobSpriteScale * this._championSize;
 
-	this.files.shadow.size = job in ShadowTable ? ShadowTable[job] : 1.0;
+	this.files.shadow.size = madogearShadowSize(job, this._madogearType, ShadowFactor.get(job));
 	// Don't force the GM/admin sprite when the entity is displaying a monster
 	// form (disguise or transformation) - otherwise a GM disguised as a monster
 	// shows the headless admin sprite instead of the monster.
 	const showAdminSprite = Session.showsAdmin(this, 'sprite') && !shouldSuppressHead.call(this);
 	let path = showAdminSprite ? DB.getAdminPath(this._sex) : DB.getBodyPath(job, this._sex);
+	if (path && (this._madogearType | 0) === MADOGEAR_TYPE_ARMOR) {
+		path = madogearArmorPath(path);
+	}
 	const Entity = this.constructor;
 
 	// Define Object type based on its id
@@ -354,8 +455,10 @@ function UpdateBody(job) {
 
 		// Clean up action frames
 		if (objecttype !== this.objecttype) {
+			const prevTick = this.animation ? this.animation.tick : 0;
 			this.objecttype = objecttype;
 			EntityAction.call(this);
+			this.animation.tick = prevTick || Date.now();
 		}
 	}
 
@@ -418,6 +521,9 @@ function UpdateBody(job) {
 		this.gr2 = null;
 	}
 
+	// Companions (baby carts, baby falcon/warg) pair a sprite with another action file
+	const actPath = typeof job === 'string' && path ? DB.getBodyActPath(job, this._sex) || path : path;
+
 	// Loading: the body the tables name, then -- when the client's data lacks it -- the
 	// stand-ins DB.getBodyFallbackPaths names, so an NPC is never drawn as nothing.
 	// The GM sprite is chosen on purpose and gets none.
@@ -432,10 +538,10 @@ function UpdateBody(job) {
 			const currentJob = getEffectiveJob.call(this);
 
 			// Only update if callback is valid
-			if (!isStaleCallback && job === currentJob) {
+			if (!isStaleCallback && isBodyToDraw(job, currentJob, this.costume)) {
 				if (bodyLoad === this._bodyLoadSeq) {
 					this.files.body.spr = loaded + '.spr';
-					this.files.body.act = loaded + '.act';
+					this.files.body.act = (loaded === path ? actPath : loaded) + '.act';
 				}
 
 				// Apply head suppression/restoration
@@ -452,7 +558,8 @@ function UpdateBody(job) {
 		}.bind(this),
 		{
 			to_rgba: this.objecttype !== Entity.TYPE_PC
-		}
+		},
+		actPath
 	);
 
 	// Refresh costume
@@ -462,12 +569,14 @@ function UpdateBody(job) {
 }
 
 /**
- * Get body value
- * @returns {number} body value
+ * The job whose body a job's second costume draws (the job itself when it has none)
+ *
+ * @param {number} baseJob
+ * @returns {number}
  */
-function getBodyVal() {
+export function secondCostumeJob(baseJob) {
 	let job;
-	switch (this._job) {
+	switch (baseJob) {
 		case JobConst.DRAGON_KNIGHT:
 		case JobConst.DRAGON_KNIGHT_H:
 		case JobConst.DRAGON_KNIGHT_B:
@@ -573,7 +682,15 @@ function getBodyVal() {
 			job = JobConst.WANDERER_2ND;
 			break;
 	}
-	return job || this._job;
+	return job || baseJob;
+}
+
+/**
+ * Get body value
+ * @returns {number} body value
+ */
+function getBodyVal() {
+	return secondCostumeJob(this._job);
 }
 
 /**
@@ -593,7 +710,9 @@ function UpdateBodyStyle(look) {
 		function () {
 			this._body = look;
 
-			// A transformation draws its own body; UpdateBody puts the style back when it ends.
+			// A form or monster transformation draws its own body: the style is for the base job,
+			// and UpdateBody applies it again once the transformation ends. Loading it here would
+			// put the base body back over the form (UpdateBody ends by setting the style).
 			if (hasTransformation.call(this)) {
 				return;
 			}
@@ -606,7 +725,12 @@ function UpdateBodyStyle(look) {
 				}
 			}
 
-			if (this.costume) {
+			// a form still on (Werewolf, Wereraptor, a monster) draws no style, as UpdateBody draws it (this runs after
+			// it and would put the job's own body back): the form's body, or on a cash mount the form's mount
+			if (hasTransformation.call(this)) {
+				job = this.costume || this._effectiveJob;
+				look = 0;
+			} else if (this.costume) {
 				const mountValue = this._allRidingState ? AllMountTable[look] : MountTable[look];
 				if (
 					look > JobConst.COSTUME_SECOND_JOB_START &&
@@ -622,11 +746,12 @@ function UpdateBodyStyle(look) {
 				}
 			}
 
-			// The armor is a separate body, not a costume_1 variant of the robot.
-			if (job === JobConst.MADO_SUIT) look = job;
-			path = Session.showsAdmin(this, 'sprite')
-				? DB.getAdminPath(this._sex)
-				: DB.getBodyPath(job, this._sex, look, cashMountCostume);
+			const adminSprite = Session.showsAdmin(this, 'sprite');
+			path = adminSprite ? DB.getAdminPath(this._sex) : DB.getBodyPath(job, this._sex, look, cashMountCostume);
+			// CPlayer::LoadEquip: the Mado armour's body, as UpdateBody draws it (this runs after it and replaces it)
+			if (path && !adminSprite && (this._madogearType | 0) === MADOGEAR_TYPE_ARMOR) {
+				path = madogearArmorPath(path);
+			}
 
 			// The job whose sprite getBodyPath picked, so the palette can be the one made for it: a
 			// body style draws the `costume_1` body of `look`, mounted or not, and that body has
@@ -645,6 +770,11 @@ function UpdateBodyStyle(look) {
 					if (bodyLoad !== this._bodyLoadSeq) {
 						return;
 					}
+					// a transformation that began while the style loaded keeps its own body
+					if (hasTransformation.call(this)) {
+						return;
+					}
+
 					this.files.body.spr = path + '.spr';
 					this.files.body.act = path + '.act';
 
@@ -664,6 +794,27 @@ function UpdateBodyStyle(look) {
 }
 
 /**
+ * The palette of a Werewolf or Wereraptor form (CPc::SetBodyPaletteName, ShapeShiftName): palette/몸/<form>_<n>.pal,
+ * without the sex, the form's name numbered for a Karnos (2) or an Alitea (3).
+ *
+ * @param {number} form the form's job (JobConst.WEREWOLF / WERERAPTOR), if any
+ * @param {number} job the rider's own job
+ * @param {number} pal the body palette
+ * @returns {string|null|undefined} the path, null for the form's own colours, undefined when not in a form
+ */
+export function shapeShiftPalPath(form, job, pal) {
+	const name = form === JobConst.WEREWOLF ? 'WEREWOLF' : form === JobConst.WERERAPTOR ? 'WERERAPTOR' : null;
+	if (!name) {
+		return undefined;
+	}
+	if (!(pal > 0)) {
+		return null;
+	}
+	const n = job === JobConst.KARNOS || job === JobConst.KARNOS_B ? '2' : job === JobConst.ALITEA ? '3' : '';
+	return 'data/palette/\xb8\xf6/' + name + n + '_' + pal + '.pal';
+}
+
+/**
  * Job ids of the halter-lead mounts, the values of AllMountTable.
  */
 const AllMountJobs = {};
@@ -679,6 +830,18 @@ for (const baseJob in AllMountTable) {
  */
 function UpdateBodyPalette(pal) {
 	this._bodypalette = pal;
+	// CPc::SetBodyPalette: the rider's own job decides first what the value means (GetBodyStyle)
+	pal = clientBodyPalette(this._job, pal, this._bodyStyleJob);
+
+	// CPc::SetBodyPaletteName: a Werewolf or Wereraptor, on a cash mount too, is dyed with the form's own
+	// palette, before any mount or style is looked at (a monster transformation is not a form)
+	if (!this._active_monster_transform && !this._monster_transform) {
+		const formPal = shapeShiftPalPath(this._job_transform, this._job, pal);
+		if (formPal !== undefined) {
+			this.files.body.pal = formPal;
+			return;
+		}
+	}
 
 	// Internal palette
 	if (pal <= 0) {
@@ -699,7 +862,9 @@ function UpdateBodyPalette(pal) {
 	// and for a body style, which draws the `costume_1` body (see UpdateBodyStyle).
 	const job = this._bodyStyleJob && !hasTransformation.call(this) ? this._bodyStyleJob : getEffectiveJob.call(this);
 	if (!AllMountJobs[job]) {
-		this.files.body.pal = DB.getBodyPalPath(job, this._bodypalette, this._sex);
+		const path = DB.getBodyPalPath(job, pal, this._sex);
+		// GetBodyPalName: the Mado armour is dyed with the armour's palette, as its body is drawn (UpdateBody)
+		this.files.body.pal = path && (this._madogearType | 0) === MADOGEAR_TYPE_ARMOR ? madogearArmorPath(path) : path;
 		return;
 	}
 
@@ -774,9 +939,46 @@ function UpdateGeneric(type, func, fallback) {
 		let path;
 		const _this = this;
 		let _val = val;
+		// A later equipment, job, or sex update must own any asynchronous load callback.
+		const requestId = ((this._viewRequestSeq || (this._viewRequestSeq = {}))[type] || 0) + 1;
+		this._viewRequestSeq[type] = requestId;
+		const requestedJob = this.job;
+		const requestedSex = this._sex;
+		this['_' + type] = val > 0 ? val : 0;
+		const isCurrentRequest = () =>
+			_this._viewRequestSeq[type] === requestId && _this.job === requestedJob && _this._sex === requestedSex;
+		if (this.files[type]) {
+			this.files[type].spr = null;
+			this.files[type].act = null;
+			this.files[type].pal = null;
+		}
+		if (type === 'weapon' && this.files.weapon_trail) {
+			this.files.weapon_trail.spr = null;
+			this.files.weapon_trail.act = null;
+		}
+		if (type === 'weapon' && this.files.weapon_effect) {
+			this.files.weapon_effect.spr = null;
+			this.files.weapon_effect.act = null;
+		}
+		const classEffectPath = type === 'weapon' ? getClassEquipmentEffectPath(requestedJob, requestedSex) : null;
+		const loadEquipmentEffect = effectPath => {
+			if (!effectPath) {
+				return;
+			}
+			Client.loadFile(effectPath + '.act');
+			Client.loadFile(effectPath + '.spr', function () {
+				if (isCurrentRequest()) {
+					_this.files.weapon_effect.spr = effectPath + '.spr';
+					_this.files.weapon_effect.act = effectPath + '.act';
+				}
+			});
+		};
+		loadEquipmentEffect(classEffectPath);
+		// Set when a weapon look is drawn from its base type's sprite
+		let keepLook = false;
 
 		// Nothing to load
-		if (val <= 0) {
+		if (!val || val <= 0) {
 			this['_' + type] = 0;
 			return;
 		}
@@ -784,9 +986,15 @@ function UpdateGeneric(type, func, fallback) {
 		// Find file path
 		switch (type) {
 			case 'weapon':
-			case 'shield':
-			case 'robe':
 				path = DB[func](val, this.job, this._sex);
+				break;
+			case 'robe':
+				// TB_Layer_Priority.IsHelmRobe: the client loads the robe as an accessory (CPc::SetSprRobe)
+				this._robeIsHelm = RobeLayer.isHelmRobe(val);
+				path = this._robeIsHelm ? DB.getHatPath(val, this._sex) : DB[func](val, this.job, this._sex);
+				break;
+			case 'shield':
+				path = DB[func](val, this.job, this._sex, MOUNTED_SPRITE_JOBS.has(this.costume));
 				break;
 
 			default:
@@ -796,10 +1004,6 @@ function UpdateGeneric(type, func, fallback) {
 
 		// No path found, remove current files used
 		if (!path) {
-			this.files[type].spr = null;
-			this.files[type].act = null;
-			this.files[type].pal = null;
-
 			// Load weapon sound
 			if (type === 'weapon') {
 				this.sound.attackFile = DB.getWeaponSound(val);
@@ -809,11 +1013,72 @@ function UpdateGeneric(type, func, fallback) {
 		}
 
 		function LoadView(filepath, final) {
+			if (type === 'shield') {
+				let actReady = false;
+				let sprReady = false;
+				let settled = false;
+
+				const finishShieldLoad = () => {
+					if (settled) {
+						return;
+					}
+					if (actReady && sprReady) {
+						settled = true;
+						if (isCurrentRequest()) {
+							_this._shield = _val;
+							_this.files.shield.act = filepath + '.act';
+							_this.files.shield.spr = filepath + '.spr';
+						}
+					}
+				};
+
+				const retryGenericShield = () => {
+					if (settled) {
+						return;
+					}
+					settled = true;
+					if (!final && isCurrentRequest()) {
+						const shieldView = DB.getShieldViewID(_val);
+						const fallbackPath = DB.getShieldPath(
+							shieldView,
+							requestedJob,
+							requestedSex,
+							MOUNTED_SPRITE_JOBS.has(_this.costume)
+						);
+						if (fallbackPath && fallbackPath !== filepath) {
+							LoadView(fallbackPath, true);
+						}
+					}
+				};
+
+				Client.loadFile(
+					filepath + '.act',
+					() => {
+						actReady = true;
+						finishShieldLoad();
+					},
+					retryGenericShield
+				);
+				Client.loadFile(
+					filepath + '.spr',
+					() => {
+						sprReady = true;
+						finishShieldLoad();
+					},
+					retryGenericShield
+				);
+				return;
+			}
+
 			Client.loadFile(filepath + '.act');
 			Client.loadFile(
 				filepath + '.spr',
 				function () {
-					_this['_' + type] = _val;
+					if (!isCurrentRequest()) {
+						return;
+					}
+					// Keep the look itself, so a later job change can draw its sprite
+					_this['_' + type] = keepLook ? val : _val;
 
 					// Head accessories should not be applied if they should be suppressed
 					const isAccessory = type === 'accessory' || type === 'accessory2' || type === 'accessory3';
@@ -827,11 +1092,20 @@ function UpdateGeneric(type, func, fallback) {
 					if (type === 'weapon') {
 						_this.attackFile = DB.getWeaponSound(_val);
 
+						// Generic ACT layer 6 weapon glow. Item-specific effect names
+						// require the client's ReqWeaponNameByClassNum metadata.
+						if (!classEffectPath) {
+							loadEquipmentEffect(DB.getWeaponEffectPath(_val, _this.job, _this._sex, 0));
+						}
+
 						//Load weapon trail effect
 						const trail_file = DB.getWeaponTrail(_val, _this.job, _this._sex);
 						if (trail_file) {
 							Client.loadFile(trail_file + '.act');
 							Client.loadFile(trail_file + '.spr', function () {
+								if (!isCurrentRequest()) {
+									return;
+								}
 								_this.files['weapon_trail'].spr = trail_file + '.spr';
 								_this.files['weapon_trail'].act = trail_file + '.act';
 							});
@@ -841,13 +1115,25 @@ function UpdateGeneric(type, func, fallback) {
 
 				// if weapon isn't loaded, try to load the default sprite for the weapon type
 				function () {
+					if (!isCurrentRequest()) {
+						return;
+					}
 					if (fallback && !final) {
 						_val = DB[fallback](val);
 						filepath = DB[func](_val, _this.job, _this._sex);
+						// An expansion look (Main Gauche 31, Mace 62, ...) is drawn from a sprite
+						// named after it, which only some jobs have: the Druid line has just the
+						// base-type sprites (kRO data.grf: druid_*_dagger, axe, two-handed axe,
+						// club). Draw the base weapon type for them instead of nothing.
+						if (type === 'weapon' && filepath === path) {
+							_val = DB.getWeaponType(val, true);
+							filepath = DB[func](_val, _this.job, _this._sex);
+							keepLook = true;
+						}
 						if (filepath) {
 							LoadView(filepath, true);
 						}
-					} else if (type === 'robe' && !final) {
+					} else if (type === 'robe' && !final && !_this._robeIsHelm) {
 						const fallbackPath = DB.getRobePathNoSex(val, _this.job, _this._sex);
 						if (fallbackPath) {
 							Client.loadFile(fallbackPath + '.spr', function () {
@@ -876,6 +1162,11 @@ function UpdateGeneric(type, func, fallback) {
  */
 function onTransformationChange() {
 	this._transformationSeq++;
+
+	// A form taken or dropped on a cash mount changes the mount: the forms ride the Druid's
+	if (this._allRidingState && AllMountJobs[this.costume]) {
+		this.costume = getAllRidingJob(this._job, this._job_transform) || this.costume;
+	}
 
 	// Cache effective job
 	const oldEffectiveJob = this._effectiveJob;

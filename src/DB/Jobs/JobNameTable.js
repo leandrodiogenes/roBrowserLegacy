@@ -85,7 +85,6 @@ JobNameTable[JobId.RUNE_KNIGHT2] = '\xB7\xE9\xB3\xAA\xC0\xCC\xC6\xAE\xBB\xDA\xB6
 JobNameTable[JobId.ROYAL_GUARD2] = '\xB1\xD7\xB8\xAE\xC6\xF9\xB0\xA1\xB5\xE5';
 JobNameTable[JobId.RANGER2] = '\xB7\xB9\xC0\xCE\xC1\xAE\xB4\xC1\xB4\xEB';
 JobNameTable[JobId.MECHANIC2] = '\xB8\xB6\xB5\xB5\xB1\xE2\xBE\xEE';
-JobNameTable[JobId.MADO_SUIT] = '\xB8\xB6\xB5\xB5\xBE\xC6\xB8\xD3'; // 마도아머
 
 JobNameTable[JobId.SUPERNOVICE2] = '\xBD\xB4\xC6\xDB\xB3\xEB\xBA\xF1\xBD\xBA';
 JobNameTable[JobId.KAGEROU] = 'kagerou';
@@ -110,7 +109,9 @@ JobNameTable[JobId.TROUBADOUR] = 'troubadour';
 JobNameTable[JobId.TROUVERE] = 'trouvere';
 
 JobNameTable[JobId.WINDHAWK2] = 'wolf_windhawk';
-JobNameTable[JobId.MEISTER2] = 'meister_madogear2';
+// CSession's bodyJobNames[329]: the Madogear itself. The client swaps in MEISTER_MADOGEAR2 (the Mado armour)
+// only when the player's madogearType is MADOGEAR_TYPE_ARMOR (BodyResources, CPlayer::LoadEquip)
+JobNameTable[JobId.MEISTER2] = 'meister_madogear1';
 JobNameTable[JobId.DRAGON_KNIGHT2] = 'dragon_knight_chicken';
 JobNameTable[JobId.IMPERIAL_GUARD2] = 'imperial_guard_chicken';
 
@@ -210,6 +211,14 @@ JobNameTable[JobId.ELEMENTAL_MASTER_RIDING] = 'elemetal_master_riding'; // sic, 
 JobNameTable[JobId.INQUISITOR_RIDING] = 'inquisitor_riding';
 JobNameTable[JobId.TROUBADOUR_RIDING] = 'troubadour_riding';
 JobNameTable[JobId.TROUVERE_RIDING] = 'trouvere_riding';
+// the expanded 4th jobs' cash mounts (CSession's jobSpriteNames[359..365])
+JobNameTable[JobId.SKY_EMPEROR_RIDING] = 'sky_emperor_riding';
+JobNameTable[JobId.SOUL_ASCETIC_RIDING] = 'soul_ascetic_riding';
+JobNameTable[JobId.SHINKIRO_RIDING] = 'shinkiro_riding';
+JobNameTable[JobId.SHIRANUI_RIDING] = 'shiranui_riding';
+JobNameTable[JobId.NIGHT_WATCH_RIDING] = 'night_watch_riding';
+JobNameTable[JobId.HYPER_NOVICE_RIDING] = 'hyper_novice_riding';
+JobNameTable[JobId.SPIRIT_HANDLER_RIDING1] = 'spirit_handler_riding';
 
 JobNameTable[JobId.DRUID] = 'druid';
 JobNameTable[JobId.ALITEA] = 'alitea';
@@ -327,5 +336,9 @@ duplicateEntry(JobId.FROG_LINKER, JobId.FROG_LINKER_B);
 duplicateEntry(JobId.FROG_KAGEROU, JobId.FROG_KAGEROU_B);
 duplicateEntry(JobId.FROG_OBORO, JobId.FROG_OBORO_B);
 duplicateEntry(JobId.PECO_REBELLION, JobId.PECO_REBELLION_B);
+
+// jobSpriteNames[402] / [404]: the baby Druid and Karnos draw the Druid's and the Karnos' body
+duplicateEntry(JobId.DRUID, JobId.DRUID_B);
+duplicateEntry(JobId.KARNOS, JobId.KARNOS_B);
 
 export default JobNameTable;

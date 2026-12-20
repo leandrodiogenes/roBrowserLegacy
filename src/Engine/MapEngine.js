@@ -23,7 +23,6 @@ import Camera from 'Renderer/Camera.js';
 import MapRenderer from 'Renderer/MapRenderer.js';
 import EntityManager from 'Renderer/EntityManager.js';
 import Entity from 'Renderer/Entity/Entity.js';
-import Altitude from 'Renderer/Map/Altitude.js';
 import MapControl from 'Controls/MapControl.js';
 import Mouse from 'Controls/MouseEventHandler.js';
 import KEYS from 'Controls/KeyEventHandler.js';
@@ -43,6 +42,7 @@ import VendingReport from 'UI/Components/VendingReport/VendingReport.js';
 import ChangeCart from 'UI/Components/ChangeCart/ChangeCart.js';
 import CartDecoration from 'UI/Components/CartDecoration/CartDecoration.js';
 import ShortCut from 'UI/Components/ShortCut/ShortCut.js';
+import QuickSlot from 'UI/Components/QuickSlot/QuickSlot.js';
 import Equipment from 'UI/Components/Equipment/Equipment.js';
 import SwitchEquip from 'UI/Components/SwitchEquip/SwitchEquip.js';
 import ShortCuts from 'UI/Components/ShortCuts/ShortCuts.js';
@@ -60,6 +60,7 @@ import Bank from 'UI/Components/Bank/Bank.js';
 import ItemReform from 'UI/Components/ItemReform/ItemReform.js';
 import LaphineSys from 'UI/Components/LaphineSys/LaphineSys.js';
 import LaphineUpg from 'UI/Components/LaphineUpg/LaphineUpg.js';
+import SelectPackageItemBox from 'UI/Components/SelectPackageItemBox/SelectPackageItemBox.js';
 import Rodex from 'UI/Components/Rodex/Rodex.js';
 import RodexIcon from 'UI/Components/Rodex/RodexIcon.js';
 import Roulette from 'UI/Components/Roulette/Roulette.js';
@@ -86,10 +87,13 @@ import BasicInfo from 'UI/Components/BasicInfo/BasicInfo.js';
 import MiniMap from 'UI/Components/MiniMap/MiniMap.js';
 import SkillList from 'UI/Components/SkillList/SkillList.js';
 import Quest from 'UI/Components/Quest/Quest.js';
+import TipBox from 'UI/Components/TipBox/TipBox.js';
 import PlayerViewEquip from 'UI/Components/PlayerViewEquip/PlayerViewEquip.js';
 import JoystickUI from 'UI/Components/JoystickUI/JoystickUI.js';
 import CashShopIcon from 'UI/Components/CashShopIcon/CashShopIcon.js';
 import Achievement from 'UI/Components/Achievement/Achievement.js';
+import AchievementTracing from 'UI/Components/AchievementTracing/AchievementTracing.js';
+import { hasTracked, clearTracked } from 'UI/Components/Achievement/AchievementTracking.js';
 
 import MainEngine from './MapEngine/Main.js';
 import MapStateEngine from './MapEngine/MapState.js';
@@ -106,8 +110,11 @@ import ChatRoomEngine from './MapEngine/ChatRoom.js';
 import PetEngine from './MapEngine/Pet.js';
 import HomunEngine from './MapEngine/Homun.js';
 import MercenaryEngine from './MapEngine/Mercenary.js';
+import ElementalEngine from './MapEngine/Elemental.js';
+import MemorialDungeonEngine from './MapEngine/MemorialDungeon.js';
+import MemorialDungeon from 'UI/Components/MemorialDungeon/MemorialDungeon.js';
 import StoreEngine from './MapEngine/Store.js';
-import StoreSearchEngine, { resetStoreSearch } from './MapEngine/StoreSearch.js';
+import SearchStoreEngine from './MapEngine/SearchStore.js';
 import TradeEngine from './MapEngine/Trade.js';
 import FriendsEngine from './MapEngine/Friends.js';
 import UIOpenEngine, { openPendingUI } from './MapEngine/UIOpen.js';
@@ -117,10 +124,22 @@ import RouletteEngine from './MapEngine/Roulette.js';
 import PCGoldTimerEngine from './MapEngine/PCGoldTimer.js';
 import MemorialDungeonEngine from './MapEngine/MemorialDungeon.js';
 import CaptchaEngine from './MapEngine/Captcha.js';
+import BattlegroundEngine from './MapEngine/Battleground.js';
+import CameraInfoEngine, { onMapStart as showCameraInfo } from './MapEngine/CameraInfo.js';
 import ClanEngine from './MapEngine/Clan.js';
 import CashShopEngine from './MapEngine/CashShop.js';
 import BankEngine from './MapEngine/Bank.js';
+import EntryQueueEngine from './MapEngine/EntryQueue.js';
 import AchievementEngine from './MapEngine/Achievement.js';
+import CashEmotionEngine, { onEmotionShown as onCashEmotionShown } from './MapEngine/CashEmotion.js';
+import CashEmotionList from 'UI/Components/CashEmotionList/CashEmotionList.js';
+import RuneSystemEngine, { isSupported as isRuneSystemSupported } from './MapEngine/RuneSystem.js';
+import RuneSystemManager from 'DB/RuneSystem/RuneSystemManager.js';
+import RuneSystem from 'UI/Components/RuneSystem/RuneSystem.js';
+import MovementController from './MapEngine/MovementController.js';
+import ChatRoom from 'UI/Components/ChatRoom/ChatRoom.js';
+import AgencyJoinRequest from 'UI/Components/AdventurerAgency/AgencyJoinRequest.js';
+import { reapplyPlayerStatuses } from 'Renderer/Effects/RagEffect/StatusChange.js';
 
 /**
  * @type {string} mapname
@@ -152,22 +171,31 @@ class MapEngine {
 	/**
 	 * Connect to Map Server
 	 *
-	 * @param {number} IP
+	 * @param {number|string} ip
 	 * @param {number} port
 	 * @param {string} mapName
 	 */
 	static init(ip, port, mapName) {
-		resetStoreSearch(true);
+		SearchStoreEngine.close();
 		Network.onDisconnect = onMapDisconnect;
 		_mapName = mapName;
 		_mapReady = false;
 		_exiting = false;
 		_exitTimer = null;
 
-		// Connect to char server
+		// Connect to map server
 		const forceAddress = Configs.get('forceUseAddress');
 		const server_info = Configs.getServer();
-		const current_ip = forceAddress ? server_info.address : Network.utils.longToIP(ip);
+		const current_ip = forceAddress
+			? server_info.address
+			: typeof ip === 'string'
+				? ip
+				: Network.utils.longToIP(ip);
+		// CRuneSystemMgr::Reset: what the rune tablet knows is the last character's
+		if (isRuneSystemSupported()) {
+			RuneSystemManager.load().then(() => RuneSystemManager.resetState());
+		}
+
 		Network.connect(
 			current_ip,
 			port,
@@ -189,6 +217,10 @@ class MapEngine {
 				}
 
 				// Success, try to login.
+				if (Configs.get('sendInitialPing')) {
+					Network.sendPacket(new PACKET.CZ.PING_LIVE());
+				}
+
 				let pkt;
 				if (PACKETVER.value >= 20180307) {
 					pkt = new PACKET.CZ.ENTER2();
@@ -199,6 +231,10 @@ class MapEngine {
 				pkt.GID = Session.GID;
 				pkt.AuthCode = Session.AuthCode;
 				pkt.clientTime = Date.now();
+				if (Configs.get('sendInitialPing')) {
+					pkt.unknown = 0xef140019;
+					pkt.unknownFirst = true;
+				}
 				pkt.Sex = Session.Sex;
 				Network.sendPacket(pkt);
 
@@ -222,8 +258,7 @@ class MapEngine {
 				// Ping
 				let ping;
 				const SP = Session.ping;
-				SP.pingTime = 0;
-				SP.returned = false;
+				Session.resetServerTime();
 
 				if (PACKETVER.value >= 20180307) {
 					ping = new PACKET.CZ.REQUEST_TIME2();
@@ -231,8 +266,6 @@ class MapEngine {
 					ping = new PACKET.CZ.REQUEST_TIME();
 				}
 				const startTick = Date.now();
-				// A new connection makes any previous correction meaningless.
-				Session.serverTickSynced = false;
 				Network.setPing(() => {
 					if (is_sec_hbt) {
 						Network.sendPacket(hbt);
@@ -243,16 +276,14 @@ class MapEngine {
 						return;
 					}
 
-					ping.clientTime = Date.now() - startTick;
+					const now = Date.now();
+					ping.clientTime = now - startTick;
 
 					if (!SP.returned && SP.pingTime) {
 						console.warn('[Network] The server did not answer the previous PING!');
 					}
 					SP.pingTime = ping.clientTime;
-					// The base pingTime is measured from, so the pong can be put on
-					// the same clock and subtracted. Without it there is nothing here
-					// for a pong to be compared against.
-					SP.epoch = startTick;
+					SP.syncRequestTick = now;
 					SP.returned = false;
 
 					Network.sendPacket(ping);
@@ -281,12 +312,21 @@ class MapEngine {
 			MapControl.onRequestStopWalk = onRequestStopWalk;
 			MapControl.onRequestDropItem = onDropItem;
 
+			MovementController.setMenuWindowCheck(
+				() =>
+					(LaphineSys.__loaded && LaphineSys.__active && LaphineSys.ui.is(':visible')) ||
+					(LaphineUpg.__loaded && LaphineUpg.__active && LaphineUpg.ui.is(':visible')) ||
+					(ItemReform.__loaded && ItemReform.__active && ItemReform.ui.is(':visible')) ||
+					RuneSystem.isOpen()
+			);
+
 			// Hook packets
 			Network.hookPacket(PACKET.ZC.AID, onReceiveAccountID);
 			Network.hookPacket(PACKET.ZC.ACCEPT_ENTER, onConnectionAccepted);
 			Network.hookPacket(PACKET.ZC.ACCEPT_ENTER2, onConnectionAccepted);
 			Network.hookPacket(PACKET.ZC.ACCEPT_ENTER3, onConnectionAccepted);
 			Network.hookPacket(PACKET.ZC.NPCACK_MAPMOVE, onMapChange);
+			Network.hookPacket(PACKET.ZC.NPCACK_ENABLE, onNpcAckEnable);
 			Network.hookPacket(PACKET.ZC.NPCACK_SERVERMOVE, onServerChange);
 			Network.hookPacket(PACKET.ZC.NPCACK_SERVERMOVE2, onServerChange);
 			Network.hookPacket(PACKET.ZC.ACCEPT_QUIT, onExitSuccess);
@@ -300,6 +340,7 @@ class MapEngine {
 			Network.hookPacket(PACKET.ZC.CONFIG_NOTIFY3, onConfigNotify);
 			Network.hookPacket(PACKET.ZC.CONFIG_NOTIFY4, onConfigNotify);
 			Network.hookPacket(PACKET.ZC.CONFIG, onConfig);
+			Network.hookPacket(PACKET.ZC.CONFIG_INFO_ALL, onConfigInfoAll);
 			Network.hookPacket(PACKET.ZC.REFUSE_ENTER, onConnectionRefused);
 
 			// hook reassembly packets and map the responses
@@ -329,8 +370,10 @@ class MapEngine {
 			PetEngine();
 			HomunEngine();
 			MercenaryEngine();
+			ElementalEngine();
+			MemorialDungeonEngine();
 			StoreEngine();
-			StoreSearchEngine();
+			SearchStoreEngine.init();
 			TradeEngine();
 			FriendsEngine.init();
 			UIOpenEngine();
@@ -340,7 +383,12 @@ class MapEngine {
 			PCGoldTimerEngine();
 			MemorialDungeonEngine();
 			CaptchaEngine();
+			BattlegroundEngine.init();
+			CameraInfoEngine();
 			ClanEngine();
+			CashEmotionEngine();
+			// every version: the handlers check the current server's
+			RuneSystemEngine();
 			if (Configs.get('enableCashShop')) {
 				CashShopEngine();
 			}
@@ -352,6 +400,9 @@ class MapEngine {
 			if (Configs.get('enableBank')) {
 				BankEngine.init();
 			}
+
+			// Every server: the battle button checks the current one's version
+			EntryQueueEngine.init();
 
 			// Prepare UI
 			Escape.prepare();
@@ -488,16 +539,26 @@ class MapEngine {
  */
 function onPong(pkt) {
 	const SP = Session.ping;
+	const now = Date.now();
 
 	SP.returned = true;
-	// On the same clock as pingTime, so the subtraction below is the round
-	// trip it reads as. It used to be assigned 0 first, which made `value`
-	// minus the age of the session.
-	SP.pongTime = SP.epoch ? Date.now() - SP.epoch : SP.pingTime;
-	SP.value = SP.pongTime - SP.pingTime;
+	SP.pongTime = now;
+	SP.value = SP.syncRequestTick ? Math.max(0, now - SP.syncRequestTick) : 0;
 
-	Session.serverTick = pkt.time + SP.value / 2; // Adjust with half ping
-	Session.serverTickSynced = true;
+	if (Session.serverTimeSyncCount === 0) {
+		Session.setServerTime(pkt.time, now);
+	} else {
+		Session.syncServerTime(pkt.time, now);
+	}
+	Session.serverTimeSyncCount++;
+	Session.addPingSample(SP.value);
+}
+
+/**
+ * Re-enable player movement after warp/NPC lock (ID_ZC_NPCACK_ENABLE = 0x93)
+ */
+function onNpcAckEnable() {
+	MovementController.setNoMove(false);
 }
 
 /**
@@ -506,6 +567,29 @@ function onPong(pkt) {
 function onPingLive(pkt) {
 	const pong_pkt = new PACKET.CZ.PING_LIVE();
 	Network.sendPacket(pong_pkt);
+}
+
+/**
+ * Player settings received on map enter (0x0BC9)
+ *
+ * @param {object} pkt - PACKET_ZC_CONFIG_INFO_ALL
+ */
+function onConfigInfoAll(pkt) {
+	if (Equipment && typeof Equipment.setEquipConfig === 'function') {
+		Equipment.setEquipConfig(pkt.open_equip);
+	}
+	if (Session.Entity) {
+		Session.Entity.call_flag = pkt.call_deny;
+	}
+	if (PetInformations && typeof PetInformations.setFeedConfig === 'function') {
+		PetInformations.setFeedConfig(pkt.pet_autofeed);
+	}
+	if (HomunInformations && typeof HomunInformations.setFeedConfig === 'function') {
+		HomunInformations.setFeedConfig(pkt.homun_autofeed);
+	}
+	if (Equipment && typeof Equipment.setCostumeConfig === 'function') {
+		Equipment.setCostumeConfig(pkt.costume);
+	}
 }
 
 /**
@@ -588,6 +672,10 @@ function onReceiveAccountID(pkt) {
  */
 function onConnectionAccepted(pkt) {
 	Session.Entity.onWalkEnd = onWalkEnd;
+	Session.Entity.onPreengageMove = (x, y) => MovementController.requestMovePrimitive(x, y);
+	Session.Entity.standTick = Date.now() - 1200;
+	MovementController.setNoMove(false);
+	MovementController.resetMoveState();
 
 	if ('sex' in pkt && pkt.sex < 2) {
 		Session.Entity.sex = pkt.sex;
@@ -599,6 +687,7 @@ function onConnectionAccepted(pkt) {
 	Session.isPartyLeader = false;
 	Session.hasGuild = false;
 	Session.guildPermission = 0;
+	Session.guildOnlineCount = 0;
 	GuildEngine.resetForNewCharacter();
 
 	// No reply comes for an /ex or /in sent on the previous connection
@@ -624,7 +713,7 @@ function onConnectionAccepted(pkt) {
 	};
 
 	if (PACKETVER.value >= 20200520) {
-		BasicInfo.selectUIVersionWithJob(DB.getJobClass(Session.Entity.job));
+		BasicInfo.selectUIVersionWithJob(DB.getJobClass(Session.Entity._job));
 		BasicInfo.prepare();
 	}
 
@@ -632,7 +721,8 @@ function onConnectionAccepted(pkt) {
 	BasicInfo.update('jlvl', Session.Entity.joblevel);
 	BasicInfo.update('zeny', Session.Entity.money);
 	BasicInfo.update('name', Session.Entity.display.name);
-	BasicInfo.update('job', Session.Entity.job);
+	// the character's own job, as CSession::GetDisplayJob reads m_job: `job` is the look (a Madogear armour's 4279 has no name)
+	BasicInfo.update('job', Session.Entity._job);
 
 	// Fix http://forum.robrowser.com/?topic=32177.0
 	onMapChange({
@@ -657,13 +747,21 @@ function onConnectionRefused(pkt) {
  * @param {object} pkt - PACKET.ZC.NPCACK_MAPMOVE
  */
 function onMapChange(pkt) {
-	resetStoreSearch();
 	_mapReady = false;
-	// A map transition can leave an in-flight time request unanswered.
-	Session.ping.pingTime = 0;
-	Session.ping.returned = false;
 	clearQuestEffects();
-
+	// the vendor search window closes with the map
+	SearchStoreEngine.close();
+	// so does the emotion list, and an emotion asked for is forgotten
+	CashEmotionList.remove();
+	onCashEmotionShown();
+	// a new world has no score until the server sends one
+	BattlegroundEngine.onMapChange();
+	// a new world: not party-restricted until ZC_NOTIFY_MAPPROPERTY2 says so (CWorld's constructor)
+	Session.mapState.partyRestricted = false;
+	// nor a PK, siege or event PvP world until the map properties say so (CWorld's constructor)
+	Session.mapState.isPKZone = false;
+	Session.mapState.isSiegeMode = false;
+	Session.mapState.isEventPVPMode = false;
 	MapRenderer.onLoad = () => {
 		// Drop any route from the previous map. A relocation skill (SU_LOPE,
 		// NJ_SHADOWJUMP, ...) onto a warp starts a fast move that walkProcess
@@ -679,16 +777,23 @@ function onMapChange(pkt) {
 			// map server and is never mutated by entity cleanup.
 			GID: Session.AID
 		});
+		Session.Entity.standTick = Date.now() - 1200;
+		Session.Entity.onPreengageMove = (x, y) => MovementController.requestMovePrimitive(x, y);
+		MovementController.setNoMove(false);
+		MovementController.resetMoveState();
 		EntityManager.add(Session.Entity);
 		if (Session.Entity.effectState & StatusConst.EffectState.FALCON) {
 			if (!Session.Entity.falcon) {
 				Session.Entity.falcon = new Entity();
 			}
 
+			const angle = (6 - Session.Entity.direction) * (Math.PI / 4);
+			const behindX = Session.Entity.position[0] - Math.cos(angle);
+			const behindY = Session.Entity.position[1] - Math.sin(angle);
 			Session.Entity.falcon.set({
 				objecttype: Session.Entity.falcon.constructor.TYPE_FALCON,
 				GID: Session.Entity.GID + '_FALCON',
-				PosDir: [Session.Entity.position[0], Session.Entity.position[1], 0],
+				PosDir: [behindX, behindY, 0],
 				job: Session.Entity._job + '_FALCON',
 				speed: Math.max(Session.Entity.walk.speed - 50, 1),
 				name: '',
@@ -703,10 +808,13 @@ function onMapChange(pkt) {
 				Session.Entity.wug = new Entity();
 			}
 
+			const angle = (6 - Session.Entity.direction) * (Math.PI / 4);
+			const behindX = Session.Entity.position[0] - Math.cos(angle);
+			const behindY = Session.Entity.position[1] - Math.sin(angle);
 			Session.Entity.wug.set({
 				objecttype: Session.Entity.wug.constructor.TYPE_WUG,
 				GID: Session.Entity.GID + '_WUG',
-				PosDir: [Session.Entity.position[0], Session.Entity.position[1], 0],
+				PosDir: [behindX, behindY, 0],
 				job: Session.Entity._job + '_WUG',
 				speed: Math.max(Session.Entity.walk.speed - 50, 1),
 				name: '',
@@ -715,9 +823,17 @@ function onMapChange(pkt) {
 			});
 			EntityManager.add(Session.Entity.wug);
 		}
-		// free and load aura so it loads in new map
-		Session.Entity.aura.free();
+		if (Session.hasCart || Session.Entity.hasCart) {
+			const realCartNum = DB.isSuperNovice(Session.Entity._job)
+				? 0
+				: Session.CartNum || Session.Entity.CartNum || 1;
+			Session.Entity.setCart(true, realCartNum);
+		}
+		// remove stale aura state and load aura in new map
+		Session.Entity.aura.remove(EffectManager);
 		Session.Entity.aura.load(EffectManager);
+		// CPlayer::Initialize: the effects of the player's statuses, once on each map (ReapplySkillEffects)
+		reapplyPlayerStatuses(Session.Entity);
 
 		// Spawn all signboards for the current map
 		const mapName = MapRenderer.currentMap.replace('.gat', '').toLowerCase();
@@ -756,6 +872,7 @@ function onMapChange(pkt) {
 		ShortCuts.append();
 		StatusIcons.append();
 		ShortCut.append();
+		QuickSlot.append();
 		ChatRoomCreate.append();
 		Emoticons.append();
 		SkillList.append();
@@ -769,17 +886,20 @@ function onMapChange(pkt) {
 		JoystickUI.append();
 		Navigation.append();
 		Roulette.append();
-		if (Configs.get('enableAchievements') && PACKETVER.value >= 20150513) {
-			Achievement.append();
+		showCameraInfo();
+		// UIWindowMgr: the tracing window comes back on each map while something is followed
+		if (Configs.get('enableAchievements') && PACKETVER.value >= 20150513 && hasTracked()) {
+			AchievementTracing.open();
 		}
 
-		if (Session.PCGoldTimer) {
-			PCGoldTimer.append();
-		}
+		PCGoldTimer.open();
 
 		WinStats.append();
 
 		Quest.append();
+
+		// CGameMode::OnInit: the memorial dungeon window comes back if it was open
+		MemorialDungeon.onMapLoaded();
 
 		if (Configs.get('enableCashShop')) {
 			CashShopIcon.append();
@@ -793,6 +913,9 @@ function onMapChange(pkt) {
 
 		// Reload plugins
 		PluginManager.init();
+
+		// The tip box, on the first map, when it is shown at start-up (CGameMode::OnInit)
+		TipBox.onFirstMap();
 
 		// Map loaded
 		Network.sendPacket(new PACKET.CZ.NOTIFY_ACTORINIT());
@@ -825,6 +948,11 @@ function onMapChange(pkt) {
  * @param {object} pkt - PACKET.ZC.NPCACK_SERVERMOVE
  */
 function onServerChange(pkt) {
+	MovementController.setNoMove(true);
+	if (Session.Entity) {
+		Session.Entity.setState(Session.Entity.ACTION.IDLE, true);
+	}
+	Network.expectClose();
 	MapEngine.init(pkt.addr.ip, pkt.addr.port, pkt.mapName);
 }
 
@@ -833,7 +961,7 @@ function onServerChange(pkt) {
  * message NetworkManager shows when no disconnect handler is set.
  */
 function onMapDisconnect() {
-	resetStoreSearch(true);
+	SearchStoreEngine.close();
 	UIManager.showErrorBox('Disconnected from Server.');
 }
 
@@ -841,12 +969,46 @@ function onMapDisconnect() {
  * Resets the per-character UI state shared by the exit and restart flows.
  * Components that were never prepared have no root element to clean.
  */
+/**
+ * Clear navigation when leaving the map server.
+ *
+ * Navigation has persistent floor arrows and a cached world-map overlay. These
+ * are not part of the normal canvas/map renderer cleanup, so they must be
+ * explicitly reset before going back to character select or login.
+ */
+function clearNavigationForMapExit() {
+	if (!Navigation) {
+		return;
+	}
+
+	if (typeof Navigation.resetNavigationState === 'function') {
+		Navigation.resetNavigationState({
+			resetMapData: true,
+			terminateWorker: true,
+			clearTitles: true
+		});
+	} else if (typeof Navigation.clear === 'function') {
+		Navigation.clear();
+	}
+
+	if (Navigation.__loaded && typeof Navigation.remove === 'function') {
+		Navigation.remove();
+	}
+}
+
 function cleanGameUI() {
-	resetStoreSearch(true);
 	if (Network.onDisconnect === onMapDisconnect) {
 		Network.onDisconnect = null;
 	}
+	clearNavigationForMapExit();
+	SearchStoreEngine.close();
 	WhisperBox.clearAll();
+	// The dungeon belongs to this character's session (CLoginMode clears
+	// memorialWindowOpen when it connects to a zone server)
+	MemorialDungeon.close();
+	// an engine, not a UI component: it has no __loaded, so the task list below would skip it
+	EntryQueueEngine.clean();
+	AgencyJoinRequest.clean();
 
 	const tasks = [
 		[BasicInfo, 'remove'],
@@ -854,6 +1016,7 @@ function cleanGameUI() {
 		[StatusIcons, 'clean'],
 		[ChatBox, 'clean'],
 		[ShortCut, 'clean'],
+		[QuickSlot, 'clean'],
 		[Quest, 'clean'],
 		[PartyFriends, 'clean'],
 		[CashShop, 'clean']
@@ -864,6 +1027,9 @@ function cleanGameUI() {
 			target[method]();
 		}
 	}
+
+	// score, team and /battlechat (an engine, so not in the __loaded task list above)
+	BattlegroundEngine.clean();
 }
 
 /**
@@ -912,6 +1078,9 @@ function onExitSuccess() {
 	GuildEngine.guild_id = 0;
 	cleanGameUI();
 	Session.Achievement = null;
+	Session.PCGoldTimer = null;
+	// CSession::Init: nothing is followed after a new login
+	clearTracked();
 	Mouse.intersect = false;
 	UIManager.removeComponents();
 	Network.close();
@@ -962,6 +1131,8 @@ function onRestartAnswer(pkt) {
 		MapRenderer.cancelLoad();
 		GuildEngine.guild_id = 0;
 		Session.Achievement = null;
+		Session.PCGoldTimer = null;
+		clearTracked();
 		Mouse.intersect = false;
 		onRestart();
 	}
@@ -1027,6 +1198,13 @@ function onRequestTalk(user, text, target) {
 		return;
 	}
 
+	// /battlechat: everything typed goes to the battleground team, except in a chat room
+	// (CGameMode TT_NORMAL: MM_CHAT_BATTLEFIELD before any other target; ChatRoom calls without a target)
+	if (Session.battleChat && target !== undefined) {
+		BattlegroundEngine.sendChat(text);
+		return;
+	}
+
 	// Set off/on flags
 	if (flag_party) {
 		target = (target & ~ChatBox.TYPE.PARTY) | (~target & ChatBox.TYPE.PARTY);
@@ -1089,33 +1267,38 @@ function onRemoveOption() {
 let _walkTimer = null;
 
 /**
- * @type {number} Last delay to walk
+ * @type {number} Last ground click tick (matches CGameMode::leftBtnClickTick)
  */
 let _walkLastTick = 0;
 
 /**
- * Ask to move
+ * Ask to move (initial left-button press on map ground)
  */
 function onRequestWalk() {
 	Events.clearTimeout(_walkTimer);
+	MovementController.checkNoMoveTimeout();
 
-	// If siting, update direction
-	if (Session.Entity.action === Session.Entity.ACTION.SIT || KEYS.SHIFT) {
-		Session.Entity.lookTo(Mouse.world.x, Mouse.world.y);
-
-		let pkt;
-		if (PACKETVER.value >= 20180307) {
-			pkt = new PACKET.CZ.CHANGE_DIRECTION2();
-		} else {
-			pkt = new PACKET.CZ.CHANGE_DIRECTION();
-		}
-		pkt.headDir = Session.Entity.headDir;
-		pkt.dir = Session.Entity.direction;
-		Network.sendPacket(pkt);
+	if (Session.noMove) {
 		return;
 	}
 
-	walkIntervalProcess();
+	// If sitting, in a chat room, or holding Shift: update direction only (matches GameMode.cpp:9603-9606)
+	if (Session.Entity.action === Session.Entity.ACTION.SIT || ChatRoom.isOpen || KEYS.SHIFT) {
+		if (Session.Entity.lookTo(Mouse.world.x, Mouse.world.y)) {
+			let pkt;
+			if (PACKETVER.value >= 20180307) {
+				pkt = new PACKET.CZ.CHANGE_DIRECTION2();
+			} else {
+				pkt = new PACKET.CZ.CHANGE_DIRECTION();
+			}
+			pkt.headDir = Session.Entity.headDir;
+			pkt.dir = Session.Entity.direction;
+			Network.sendPacket(pkt);
+		}
+		return;
+	}
+
+	walkIntervalProcess(true);
 }
 
 /**
@@ -1123,125 +1306,68 @@ function onRequestWalk() {
  */
 function onRequestStopWalk() {
 	Events.clearTimeout(_walkTimer);
+	_walkTimer = null;
 }
 
 /**
- * Moving function
+ * Moving function (matches CGameMode::ProcessGroundClick + 600ms hold repeat)
+ *
+ * @param {boolean} [isInitialClick=false]
  */
-function walkIntervalProcess() {
-	// setTimeout isn't accurate, so reduce the value
-	// to avoid possible errors.
-	if (_walkLastTick + 200 > Renderer.tick) {
+function walkIntervalProcess(isInitialClick = false) {
+	const now = Date.now();
+	Events.clearTimeout(_walkTimer);
+	_walkTimer = null;
+
+	MovementController.checkNoMoveTimeout(now);
+	if (Session.noMove) {
+		_walkTimer = Events.setTimeout(() => walkIntervalProcess(false), MovementController.HOLD_MOVE_INTERVAL_MS);
+		return;
+	}
+
+	// Official desktop client repeats held left-button walk every 600ms (GameMode.cpp:9586).
+	// Events.setTimeout anchors deadlines to the last processed frame tick, so callbacks can
+	// fire slightly early; rearm for the remaining delay and accept exact deadline equality.
+	if (!isInitialClick) {
+		const remaining = _walkLastTick + MovementController.HOLD_MOVE_INTERVAL_MS - now;
+		if (remaining > 0) {
+			_walkTimer = Events.setTimeout(() => walkIntervalProcess(false), remaining);
+			return;
+		}
+	}
+
+	if (Session.Entity.action === Session.Entity.ACTION.SIT || ChatRoom.isOpen || KEYS.SHIFT) {
+		_walkTimer = Events.setTimeout(() => walkIntervalProcess(false), MovementController.HOLD_MOVE_INTERVAL_MS);
 		return;
 	}
 
 	const isWalkable = Mouse.world.x > -1 && Mouse.world.y > -1;
-	const isCurrentPos =
-		Math.round(Session.Entity.position[0]) === Mouse.world.x &&
-		Math.round(Session.Entity.position[1]) === Mouse.world.y;
-
-	if (isWalkable && !isCurrentPos) {
-		let pkt;
-		if (PACKETVER.value >= 20180307) {
-			pkt = new PACKET.CZ.REQUEST_MOVE2();
-		} else {
-			pkt = new PACKET.CZ.REQUEST_MOVE();
-		}
-		if (!checkFreeCell(Mouse.world.x, Mouse.world.y, 9, pkt.dest)) {
-			pkt.dest[0] = Mouse.world.x;
-			pkt.dest[1] = Mouse.world.y;
-		}
-
-		Network.sendPacket(pkt);
-
-		// Start walking now rather than a round trip from now; the server's
-		// reply takes the walk over where it is drawn.
-		if (Configs.get('movePrediction', false)) {
-			const ping = Session.ping.value > 0 ? Session.ping.value : 0;
-			Session.Entity.predictWalkTo(pkt.dest[0], pkt.dest[1], Math.max(400, 2 * ping + 250));
+	if (isWalkable) {
+		const dest = [0, 0];
+		if (MovementController.resolveGroundClickCell(Session.Entity, Mouse.world.x, Mouse.world.y, dest)) {
+			MovementController.requestMove(dest[0], dest[1], now);
 		}
 	}
 
-	Events.clearTimeout(_walkTimer);
-	_walkTimer = Events.setTimeout(walkIntervalProcess, 500);
-	_walkLastTick = +Renderer.tick;
-}
-
-/**
- * Search free cells around a position
- *
- * @param {number} x
- * @param {number} y
- * @param {number} range
- * @param {array} out
- */
-function checkFreeCell(x, y, range, out) {
-	let _x, _y, r;
-	const d_x = Session.Entity.position[0] < x ? -1 : 1;
-	const d_y = Session.Entity.position[1] < y ? -1 : 1;
-
-	// Search possible positions
-	for (r = 0; r <= range; ++r) {
-		for (_x = -r; _x <= r; ++_x) {
-			for (_y = -r; _y <= r; ++_y) {
-				if (isFreeCell(x + _x * d_x, y + _y * d_y)) {
-					out[0] = x + _x * d_x;
-					out[1] = y + _y * d_y;
-					return true;
-				}
-			}
-		}
-	}
-
-	return false;
-}
-
-/**
- * Does a cell is free (walkable, and no entity on)
- *
- * @param {number} x
- * @param {number} y
- * @param {returns} is free
- */
-function isFreeCell(x, y) {
-	if (!(Altitude.getCellType(x, y) & Altitude.TYPE.WALKABLE)) {
-		return false;
-	}
-
-	let free = true;
-
-	EntityManager.forEach(function (entity) {
-		if (
-			entity.objecttype != entity.constructor.TYPE_EFFECT &&
-			entity.objecttype != entity.constructor.TYPE_UNIT &&
-			entity.objecttype != entity.constructor.TYPE_TRAP &&
-			Math.round(entity.position[0]) === x &&
-			Math.round(entity.position[1]) === y
-		) {
-			free = false;
-			return false;
-		}
-
-		return true;
-	});
-
-	return free;
+	_walkLastTick = now;
+	_walkTimer = Events.setTimeout(() => walkIntervalProcess(false), MovementController.HOLD_MOVE_INTERVAL_MS);
 }
 
 /**
  * If the character moved to attack, once it finished to move ask to attack
  */
 function onWalkEnd() {
-	// No action to do ?
-	if (Session.moveAction) {
+	// Only dispatch queued action if the completed walk matches its target destination
+	if (MovementController.isMoveActionReady(Session.Entity)) {
+		const action = Session.moveAction;
 		// Not sure why, but there is a synchronization error with the
 		// server when moving to attack (wrong position).
 		// So wait 50ms to be sure we are at the correct position before
 		// performing an action
 		Events.setTimeout(() => {
-			if (Session.moveAction) {
-				Network.sendPacket(Session.moveAction);
-				Session.moveAction = null;
+			if (Session.moveAction === action) {
+				Network.sendPacket(action);
+				MovementController.clearMoveAction();
 			}
 		}, 50);
 	}
@@ -1293,6 +1419,11 @@ function onUseItem(index) {
 		(LaphineUpg.__loaded && LaphineUpg.__active && LaphineUpg.ui.is(':visible')) ||
 		(ItemReform.__loaded && ItemReform.__active && ItemReform.ui.is(':visible'))
 	) {
+		return false;
+	}
+
+	// A selectable package box opens its chooser instead (CSelectPackageItemMgr::OpenItem)
+	if (SelectPackageItemBox.openItem(Inventory.getItemByIndex(index))) {
 		return false;
 	}
 
@@ -1368,7 +1499,7 @@ function onConfigUpdate(type, val) {
  * Go back from map-server to char-server
  */
 function onRestart() {
-	resetStoreSearch(true);
+	SearchStoreEngine.close();
 	if (Network.onDisconnect === onMapDisconnect) {
 		Network.onDisconnect = null;
 	}
@@ -1399,4 +1530,5 @@ function onReassemblyAuth(pkt) {
 /**
  * Export
  */
+export { onConfigInfoAll };
 export default MapEngine;

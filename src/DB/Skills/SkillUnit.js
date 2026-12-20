@@ -58,10 +58,10 @@ SkillUnit[SU.UNT_FORTUNEKISS] = '293_ground'; // Tofix
 SkillUnit[SU.UNT_SERVICEFORYOU] = '294_ground'; // Tofix
 SkillUnit[SU.UNT_GRAFFITI] = EC.EF_NONE; // Todo
 SkillUnit[SU.UNT_DEMONSTRATION] = EC.EF_DEMONSTRATION;
-SkillUnit[SU.UNT_GOSPEL] = '370_ground'; // Tofix
+SkillUnit[SU.UNT_GOSPEL] = EC.EF_BOTTOM_GOSPEL; // CSkill::OnProcess (MsgEffect.cpp): Bottom_Music, cross_old.bmp
 SkillUnit[SU.UNT_BASILICA] = EC.EF_BOTTOM_BASILICA;
 SkillUnit[SU.UNT_MOONLIT] = '394_ground'; // Tofix
-SkillUnit[SU.UNT_FOGWALL] = '405_ground'; // Tofix
+SkillUnit[SU.UNT_FOGWALL] = EC.EF_BOTTOM_FOGWALL; // CSkill::OnProcess (MsgEffect.cpp)
 SkillUnit[SU.UNT_SPIDERWEB] = EC.EF_BOTTOM_SPIDER;
 SkillUnit[SU.UNT_GRAVITATION] = '522_ground'; // Tofix
 SkillUnit[SU.UNT_HERMODE] = EC.EF_BOTTOM_HERMODE;
@@ -75,7 +75,9 @@ SkillUnit[SU.UNT_DEATHWAVE] = EC.EF_NONE; // Todo
 SkillUnit[SU.UNT_WATERATTACK] = EC.EF_NONE; // Todo
 SkillUnit[SU.UNT_EVILLAND] = EC.EF_BOTTOM_EVILLAND;
 SkillUnit[SU.UNT_EPICLESIS] = EC.EF_GLASSWALL3;
-SkillUnit[SU.UNT_EARTHSTRAIN] = EC.EF_EARTHWALL;
+// CSkill::OnProcess (MsgEffect.cpp) launches EF_HEAVENSDRIVE (CRagEffect::StoneSpike) on the unit and shakes the
+// screen every frame it stands (earthstrain_quake)
+SkillUnit[SU.UNT_EARTHSTRAIN] = [EC.EF_HEAVENSDRIVE, 'earthstrain_quake'];
 SkillUnit[SU.UNT_MANHOLE] = EC.EF_BOTTOM_MANHOLE;
 SkillUnit[SU.UNT_DIMENSIONDOOR] = EC.EF_FORESTLIGHT6;
 SkillUnit[SU.UNT_CHAOSPANIC] = EC.EF_BOTTOM_ANI;
@@ -91,7 +93,6 @@ SkillUnit[SU.UNT_ICEBOUNDTRAP] = 'ef_trap_3_ice';
 SkillUnit[SU.UNT_ELECTRICSHOCKER] = 'ef_trap_3_shock';
 SkillUnit[SU.UNT_CLUSTERBOMB] = 'ef_trap_3_cluster';
 SkillUnit[SU.UNT_REVERBERATION] = EC.EF_BOT_REVERB;
-SkillUnit[SU.UNT_SEVERE_RAINSTORM] = EC.EF_NONE; // Todo
 SkillUnit[SU.UNT_FIREWALK] = EC.EF_FIREWALL2;
 SkillUnit[SU.UNT_ELECTRICWALK] = EC.EF_SHOCKWAVE2;
 SkillUnit[SU.UNT_NETHERWORLD] = EC.EF_BOT_REVERB2;
@@ -117,18 +118,68 @@ SkillUnit[SU.UNT_FIRE_INSIGNIA] = EC.EF_NONE; // Todo
 SkillUnit[SU.UNT_WATER_INSIGNIA] = EC.EF_NONE; // Todo
 SkillUnit[SU.UNT_WIND_INSIGNIA] = EC.EF_NONE; // Todo
 SkillUnit[SU.UNT_EARTH_INSIGNIA] = EC.EF_NONE; // Todo
-SkillUnit[SU.UNT_POISON_MIST] = EC.EF_NONE; // Todo
-SkillUnit[SU.UNT_LAVA_SLIDE] = EC.EF_NONE; // Todo
-SkillUnit[SU.UNT_VOLCANIC_ASH] = EC.EF_NONE; // Todo
-SkillUnit[SU.UNT_ZENKAI_WATER] = EC.EF_NONE; // Todo
-SkillUnit[SU.UNT_MAKIBISHI] = EC.EF_NONE; // Todo
-SkillUnit[SU.UNT_VENOMFOG] = EC.EF_NONE; // Todo
-SkillUnit[SU.UNT_ICEMINE] = EC.EF_NONE; // Todo
-SkillUnit[SU.UNT_MAGMA_ERUPTION] = EC.EF_NONE; // Todo
 SkillUnit[SU.UNT_B_TRAP] = EC.EF_NONE; // Todo
 
 // Druid line: the effect stays while the unit exists
 SkillUnit[SU.UNT_ICE_PILLAR] = 'ef_druid_ice_pillar_loop';
 SkillUnit[SU.UNT_GLACIAL_MONOLITH] = 'ef_druid_glacier_monolith_loop';
+// 4th-job units, as the official client draws them: the unit's start rows once,
+// then its loop rows until the unit goes. Names are rows of ez2streffect.bson.
+SkillUnit[SU.UNT_JACK_FROST_NOVA] = [
+	'jack_frost_nova_start_bottom',
+	'jack_frost_nova_start',
+	'jack_frost_nova_loop_bottom',
+	'jack_frost_nova_loop'
+];
+SkillUnit[SU.UNT_GROUND_GRAVITATION] = [
+	'ground_gravitation_bottom_start',
+	'ground_gravitation_start',
+	'ground_gravitation_bottom_loop',
+	'ground_gravitation_loop'
+];
+SkillUnit[SU.UNT_TOTEM_OF_TUTELARY] = [
+	'totem_of_tutelary_bottom_start',
+	'totem_of_tutelary_start',
+	'totem_of_tutelary_bottom_loop',
+	'totem_of_tutelary_loop'
+];
+SkillUnit[SU.UNT_HYUN_ROKS_BREEZE] = ['hyun_roks_breeze_bottom', 'hyun_roks_breeze'];
+// Mission Bombard and Cross Rain also rain blasts and drops over their area
+// (official effects 2354 and 2462, launched by the unit with its level)
+SkillUnit[SU.UNT_MISSION_BOMBARD] = [
+	'mission_bombard',
+	'mission_bombard_fire',
+	'mission_bombard_fire_bottom',
+	'ef_nw_mission_bombard_field'
+];
+SkillUnit[SU.UNT_CROSS_RAIN] = ['new_cross_rain_bottom', 'ef_ig_cross_rain_field'];
+// Kunai - Distortion's trap and Mirage's shadow clone
+SkillUnit[SU.UNT_KUNAIWAIKYOKU] = ['kunaiarea_01_start', 'kunaiarea_01_loop'];
+SkillUnit[SU.UNT_SHINKIROU] = ['shinkirou_idle_start', 'shinkirou_idle_loop'];
+
+// Played once where a unit appears instead, when none of its rows above exist
+// (client data without ez2streffect.bson): the effect these skills had before.
+export const SkillUnitFallback = {};
+SkillUnitFallback[SU.UNT_JACK_FROST_NOVA] = ['ef_hn_jack_frost_nova'];
+SkillUnitFallback[SU.UNT_GROUND_GRAVITATION] = ['ef_hn_ground_gravitation'];
+SkillUnitFallback[SU.UNT_TOTEM_OF_TUTELARY] = ['ef_soa_totem_of_tutelary'];
+SkillUnitFallback[SU.UNT_HYUN_ROKS_BREEZE] = ['ef_sh_hyun_roks_breeze'];
+
+// Played once where a unit stood when it goes (official end rows).
+export const SkillUnitEnd = {};
+SkillUnitEnd[SU.UNT_JACK_FROST_NOVA] = ['jack_frost_nova_end'];
+SkillUnitEnd[SU.UNT_TOTEM_OF_TUTELARY] = ['totem_of_tutelary_bottom_end', 'totem_of_tutelary_end'];
+SkillUnitEnd[SU.UNT_KUNAIWAIKYOKU] = ['kunaiarea_01_end'];
+SkillUnitEnd[SU.UNT_SHINKIROU] = ['shinkirou_idle_end'];
+
+/**
+ * CSkill::GetModelName (Skill.cpp): the model a unit stands on its cell, for units whose effects the client's own
+ * code draws (SkillObjects.js), which leaves the model to this table
+ */
+export const SkillUnitModel = {};
+SkillUnitModel[SU.UNT_DEEPBLINDTRAP] = 'ef_trap_4_deepblind';
+SkillUnitModel[SU.UNT_SOLIDTRAP] = 'ef_trap_4_solid';
+SkillUnitModel[SU.UNT_SWIFTTRAP] = 'ef_trap_4_swift';
+SkillUnitModel[SU.UNT_FLAMETRAP] = 'ef_trap_4_flame';
 
 export default SkillUnit;

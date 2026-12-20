@@ -193,6 +193,10 @@ NpcMenu.setMenu = function setMenu(menu, gid) {
  * Submit an index
  */
 function validate() {
+	// The server kicks the player on choice 0 (clif_parse_NpcSelectMenu), so never send a choice that is not an item
+	if (!Number.isInteger(_index) || _index < 0) {
+		return;
+	}
 	NpcMenu.onSelectMenu(_ownerID, _index + 1);
 }
 

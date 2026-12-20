@@ -18,9 +18,6 @@ import GIF from 'Vendors/libgif.js';
  */
 const Texture = {};
 
-const procCanvas = document.createElement('canvas');
-const procCtx = procCanvas.getContext('2d', { willReadFrequently: true });
-
 /**
  * Texture Constructor
  *
@@ -57,8 +54,8 @@ Texture.load = function load(data, oncomplete) {
 	img.decoding = 'async';
 	img.src = data;
 	img.onload = function OnLoadClosure() {
-		// Clean up blob
-		if (data.match(/^blob:/)) {
+		// Clean up Blob
+		if (typeof data === 'string' && data.startsWith('blob:')) {
 			URL.revokeObjectURL(data);
 		}
 
@@ -73,6 +70,14 @@ Texture.load = function load(data, oncomplete) {
 
 		args.unshift(true);
 		oncomplete.apply(canvas, args);
+	};
+	img.onerror = function OnErrorClosure() {
+		if (typeof data === 'string' && data.startsWith('blob:')) {
+			URL.revokeObjectURL(data);
+		}
+
+		args.unshift(false);
+		oncomplete.apply(null, args);
 	};
 };
 
@@ -156,25 +161,131 @@ Texture.processGifToSpriteSheet = function processGifToSpriteSheet(buffer, callb
 Texture.removeMagenta = function removeMagenta(canvas) {
 	const w = canvas.width;
 	const h = canvas.height;
-
-	procCtx.clearRect(0, 0, w, h);
-
-	if (procCanvas.width !== w || procCanvas.height !== h) {
-		procCanvas.width = w;
-		procCanvas.height = h;
+	if (!w || !h) {
+		return;
 	}
 
-	procCtx.drawImage(canvas, 0, 0);
-	const imageData = procCtx.getImageData(0, 0, w, h);
+	const ctx = canvas.getContext('2d', { willReadFrequently: true });
+	const imageData = ctx.getImageData(0, 0, w, h);
 	const data = imageData.data;
 
+	// the client's key (CTextureDX9 / CTextureDX12::UploadCopy): the colour packed to 5 bits a channel is
+	// magenta, 0x7C1F
 	for (let i = 0; i < data.length; i += 4) {
-		if (data[i] > 230 && data[i + 1] < 20 && data[i + 2] > 230) {
+		if (data[i] >= 248 && data[i + 1] < 8 && data[i + 2] >= 248) {
 			data[i] = data[i + 1] = data[i + 2] = data[i + 3] = 0;
 		}
 	}
 
-	canvas.getContext('2d').putImageData(imageData, 0, 0);
+	ctx.putImageData(imageData, 0, 0);
+};
+
+/**
+ * A world texture's pixels as the client keeps them (TextureCache::Create, CTextureDX12::UploadCopy): a texture
+ * with an alpha channel (TGA, PNG) in A4R4G4B4, any other in A1R5G5B5. Each channel loses its low bits and the
+ * shader reads it back with the bits repeated (5 bits: v << 3 | v >> 2; 4 bits: v * 17). The pixels whose packed
+ * colour is magenta (0x7C1F, 0xF0F) are cleared.
+ *
+ * @param {Uint8ClampedArray|Uint8Array} data RGBA pixels, changed in place
+ * @param {boolean} alpha A4R4G4B4
+ */
+Texture.quantize16 = function quantize16(data, alpha) {
+	const n = data.length;
+	if (alpha) {
+		for (let i = 0; i < n; i += 4) {
+			const r = data[i] >> 4;
+			const g = data[i + 1] >> 4;
+			const b = data[i + 2] >> 4;
+			if (r === 15 && g === 0 && b === 15) {
+				data[i] = data[i + 1] = data[i + 2] = data[i + 3] = 0;
+				continue;
+			}
+			data[i] = r * 17;
+			data[i + 1] = g * 17;
+			data[i + 2] = b * 17;
+			data[i + 3] = (data[i + 3] >> 4) * 17;
+		}
+		return;
+	}
+	for (let i = 0; i < n; i += 4) {
+		const r = data[i] >> 3;
+		const g = data[i + 1] >> 3;
+		const b = data[i + 2] >> 3;
+		if (r === 31 && g === 0 && b === 31) {
+			data[i] = data[i + 1] = data[i + 2] = data[i + 3] = 0;
+			continue;
+		}
+		data[i] = (r << 3) | (r >> 2);
+		data[i + 1] = (g << 3) | (g >> 2);
+		data[i + 2] = (b << 3) | (b >> 2);
+		data[i + 3] = data[i + 3] & 0x80 ? 255 : 0;
+	}
+};
+
+/**
+ * Texture.quantize16 on a canvas
+ *
+ * @param {HTMLCanvasElement} canvas
+ * @param {boolean} alpha A4R4G4B4
+ */
+Texture.toClientFormat = function toClientFormat(canvas, alpha) {
+	const ctx = canvas.getContext('2d', { willReadFrequently: true });
+	const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+	Texture.quantize16(imageData.data, alpha);
+	ctx.putImageData(imageData, 0, 0);
+};
+
+/**
+ * Promote RGB glow intensity to opaque alpha on 32-bit additive TGA buffers
+ * whose entire alpha channel is 0, while leaving alpha-masked images intact.
+ *
+ * @param {Uint8ClampedArray|Uint8Array} pixels RGBA byte buffer
+ * @return {boolean} True if zero-alpha pixels were promoted
+ */
+export function promoteZeroAlphaRgbToAlpha(pixels) {
+	if (!pixels || pixels.length < 4) {
+		return false;
+	}
+	for (let i = 3; i < pixels.length; i += 4) {
+		if (pixels[i] !== 0) {
+			return false;
+		}
+	}
+	for (let i = 0; i < pixels.length; i += 4) {
+		if (pixels[i] !== 0 || pixels[i + 1] !== 0 || pixels[i + 2] !== 0) {
+			pixels[i + 3] = 255;
+		}
+	}
+	return true;
+}
+
+/**
+ * Load a texture with explicit decoding options (opt-in extensions over Texture.load).
+ *
+ * @param {string|ArrayBuffer} data
+ * @param {object} options
+ * @param {function} oncomplete callback(success) with `this` bound to CanvasElement on success
+ */
+Texture.loadWithOptions = function loadWithOptions(data, options, oncomplete) {
+	if (options && options.preserveZeroAlphaRgb && data instanceof ArrayBuffer) {
+		try {
+			const tga = new Targa();
+			tga.load(new Uint8Array(data));
+			const canvas = document.createElement('canvas');
+			canvas.width = tga.header.width;
+			canvas.height = tga.header.height;
+			const ctx = canvas.getContext('2d', { willReadFrequently: true });
+			const imageData = tga.getImageData(ctx.createImageData(canvas.width, canvas.height));
+			promoteZeroAlphaRgbToAlpha(imageData.data);
+			ctx.putImageData(imageData, 0, 0);
+			oncomplete.call(canvas, true);
+		} catch (e) {
+			console.error(e.message);
+			oncomplete.call(null, false);
+		}
+		return;
+	}
+	Texture.load(data, oncomplete);
 };
 
 /**

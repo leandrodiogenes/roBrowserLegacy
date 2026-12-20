@@ -55,6 +55,7 @@ import Network from 'Network/NetworkManager.js';
 import PACKET from 'Network/PacketStructure.js';
 import Session from 'Engine/SessionStorage.js';
 import EntityManager from 'Renderer/EntityManager.js';
+import EffectManager from 'Renderer/EffectManager.js';
 import UIManager from 'UI/UIManager.js';
 import ChatBox from 'UI/Components/ChatBox/ChatBox.js';
 import HomunInformations from 'UI/Components/HomunInformations/HomunInformations.js';
@@ -67,6 +68,9 @@ import StatusProperty from 'DB/Status/StatusProperty.js';
  */
 let _info = {};
 
+let _homunAmotion = 0;
+let _lastHomunAttackTime = 0;
+
 /**
  * Get own homunculus information from server
  *
@@ -74,6 +78,9 @@ let _info = {};
  */
 function onHomunInformation(pkt) {
 	_info = pkt;
+	if (typeof pkt.aspd === 'number' && pkt.aspd >= 0) {
+		_homunAmotion = pkt.aspd;
+	}
 
 	if (!Session.homunId) {
 		return;
@@ -150,6 +157,12 @@ function onHomunParameterChange(pkt) {
 			entity.walk.speed = pkt.value;
 			break;
 
+		case StatusProperty.ASPD:
+			if (typeof pkt.value === 'number' && pkt.value >= 0) {
+				_homunAmotion = pkt.value;
+			}
+			break;
+
 		case StatusProperty.EXP:
 			HomunInformations.base_exp = pkt.value;
 			HomunInformations.setExp(HomunInformations.base_exp, HomunInformations.base_exp_next);
@@ -185,6 +198,7 @@ function onHomunParameterChange(pkt) {
 
 		case StatusProperty.CLEVEL:
 			entity.clevel = pkt.value;
+			entity.aura.load(EffectManager);
 			break;
 
 		case StatusProperty.MAXEXP:
@@ -253,6 +267,8 @@ HomunInformations.reqDeleteHomun = function reqDeleteHomun() {
 		pkt.type = 0x22f;
 		pkt.command = 2;
 		Network.sendPacket(pkt);
+		_homunAmotion = 0;
+		_lastHomunAttackTime = 0;
 	});
 };
 
@@ -286,11 +302,17 @@ HomunInformations.reqMoveToOwner = function reqMoveToOwner(gid) {
  * @param targetGID
  */
 HomunInformations.reqAttack = function reqAttack(GID, targetGID) {
+	// Matches AiHomunAttack in MercenaryAI.cpp:302-311: throttle by homunculus amotion
+	const now = Date.now();
+	if (_homunAmotion > 0 && _lastHomunAttackTime + _homunAmotion >= now) {
+		return;
+	}
 	const pkt = new PACKET.CZ.REQUEST_ACTNPC();
 	pkt.GID = GID;
 	pkt.targetGID = targetGID;
 	pkt.action = 0;
 	Network.sendPacket(pkt);
+	_lastHomunAttackTime = now;
 };
 
 /**

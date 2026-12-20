@@ -1,54 +1,151 @@
 <div class="Navigation">
+	<!-- UINavigationV4Wnd::Paint: title bar, DrawPanelBackground, the line under the search row, bg_down -->
+	<div class="panel"></div>
 	<div class="titlebar">
-		<div class="left" data-background="basic_interface/titlebar_left.bmp"></div>
-		<div class="center" data-background="basic_interface/titlebar_mid.bmp"></div>
-		<div class="right" data-background="basic_interface/titlebar_right.bmp"></div>
-		<div class="title">Navigation</div>
+		<div class="piece left"><ui-image src="basic_interface/titlebar_left.bmp"></ui-image></div>
+		<div class="piece mid"><ui-image src="basic_interface/titlebar_mid.bmp"></ui-image></div>
+		<div class="piece right"><ui-image src="basic_interface/titlebar_right.bmp"></ui-image></div>
+		<div class="base"><ui-image src="basic_interface/sys_base_off.bmp"></ui-image></div>
+		<div class="title"></div>
+		<ui-button
+			class="help"
+			bg="navigation_interface/navihelp_off.bmp"
+			hover="navigation_interface/navihelp_on.bmp"
+			down="navigation_interface/navihelp_on.bmp"
+		></ui-button>
+		<ui-button
+			class="minimize"
+			bg="basic_interface/sys_mini_off.bmp"
+			hover="basic_interface/sys_mini_on.bmp"
+		></ui-button>
 		<ui-button
 			class="close"
 			bg="basic_interface/sys_close_off.bmp"
 			hover="basic_interface/sys_close_on.bmp"
 		></ui-button>
 	</div>
-	<div class="content">
-		<div class="search-container">
-			<select class="search-type">
-				<option value="ALL">ALL</option>
-				<option value="NPC">NPC</option>
-				<option value="MOB">MOB</option>
-			</select>
-			<div class="search-left" data-background="basic_interface/txtbox_l.bmp"></div>
-			<div class="search-middle" data-background="basic_interface/txtbox_m.bmp"></div>
-			<div class="search-right" data-background="basic_interface/txtbox_r.bmp"></div>
-			<input type="text" class="search-input" placeholder="Search..." />
-			<ui-button
-				class="search-button"
-				bg="navigation_interface/navisearch_a.bmp"
-				hover="navigation_interface/navisearch_b.bmp"
-				down="navigation_interface/navisearch_c.bmp"
-			></ui-button>
-		</div>
-		<div class="map-container">
-			<div class="services-toggle-container">
-				<label class="services-checkbox"> <input type="checkbox" class="services-toggle" /> Services </label>
-			</div>
-			<div class="location-title"></div>
-			<div class="map-display">
-				<!-- Map will be displayed here -->
-			</div>
-		</div>
+	<div class="search-line"></div>
+	<div class="bottom"><ui-image src="navigation_interface3/bg_down.bmp"></ui-image></div>
+
+	<!-- The search row: back, the type combo, the edit, search and data buttons -->
+	<ui-button
+		class="back-button"
+		bg="navigation_interface3/bt_back.bmp"
+		hover="navigation_interface3/bt_back_on.bmp"
+		down="navigation_interface3/bt_back_on.bmp"
+	></ui-button>
+	<div class="search-edit">
+		<ui-image src="navigation_interface3/bg_search.bmp"></ui-image>
+		<input type="text" class="search-input" maxlength="30" />
 	</div>
-	<div class="footer">
-		<div class="coordinates-bar">
-			<div class="map-name"></div>
-			<div class="mouse-info">
-				<span class="mouse-label">Mouse:</span>
-				<span class="mouse-coordinates"></span>
-			</div>
-			<div class="target-info">
-				<span class="target-label">Target:</span>
-				<span class="target-coordinates"></span>
-			</div>
+	<ui-button
+		class="search-button"
+		bg="navigation_interface3/btn_searchbar_normal.bmp"
+		hover="navigation_interface3/btn_searchbar_over.bmp"
+		down="navigation_interface3/btn_searchbar_press.bmp"
+	></ui-button>
+	<ui-button
+		class="data-button"
+		bg="navigation_interface3/btn_navidata_open_normal.bmp"
+		hover="navigation_interface3/btn_navidata_open_over.bmp"
+		down="navigation_interface3/btn_navidata_open_press.bmp"
+	></ui-button>
+
+	<!-- Route view: the map with the route, the destination above, the route below -->
+	<div class="route-view">
+		<div class="map-frame"></div>
+		<div class="map-display"></div>
+		<div class="route-label destination-title"></div>
+		<div class="route-label destination-text"></div>
+		<div class="route-label route-text"></div>
+	</div>
+
+	<!-- Search view: the groups found, the chosen group's entries and the chosen entry -->
+	<div class="search-view">
+		<div class="divider"></div>
+		<div class="search-dot"><ui-image src="navigation_interface3/bg_dot.bmp"></ui-image></div>
+		<div class="summary"></div>
+		<div class="navi-list road-list"></div>
+		<div class="preview">
+			<canvas class="preview-sprite" width="116" height="116"></canvas>
+			<canvas class="preview-map" width="100" height="100"></canvas>
+			<div class="preview-lines"></div>
 		</div>
+		<div class="navi-list search-list"></div>
+		<div class="check filter-check">
+			<div class="box"></div>
+			<span class="label">service</span>
+		</div>
+		<ui-button
+			class="share-button"
+			bg="private_airplane/btn_share_normal.bmp"
+			hover="private_airplane/btn_share_over.bmp"
+			down="private_airplane/btn_share_press.bmp"
+		></ui-button>
+		<ui-button
+			class="find-button"
+			bg="private_airplane/btn_find_normal.bmp"
+			hover="private_airplane/btn_find_over.bmp"
+			down="private_airplane/btn_find_press.bmp"
+		></ui-button>
+		<ui-button
+			class="move-button"
+			bg="private_airplane/btn_move_normal.bmp"
+			hover="private_airplane/btn_move_over.bmp"
+			down="private_airplane/btn_move_press.bmp"
+		></ui-button>
+	</div>
+
+	<!-- The bottom row -->
+	<div class="check minimize-check">
+		<div class="box"></div>
+		<span class="label">Minimize</span>
+	</div>
+	<ui-button
+		class="roadlist-button"
+		bg="navigation_interface3/btn_roadlistwnd_normal.bmp"
+		hover="navigation_interface3/btn_roadlistwnd_over.bmp"
+		down="navigation_interface3/btn_roadlistwnd_press.bmp"
+	></ui-button>
+	<ui-button
+		class="roadicon-button"
+		bg="navigation_interface3/btn_roadiocn_select1_normal.bmp"
+		hover="navigation_interface3/btn_roadiocn_select1_over.bmp"
+		down="navigation_interface3/btn_roadiocn_select1_press.bmp"
+	></ui-button>
+
+	<!-- UIComboBox_BmpWnd, last so its list opens over the lists below -->
+	<div class="search-type">
+		<ui-image src="navigation_interface3/bg_combo.bmp"></ui-image>
+		<div class="combo-label"></div>
+		<ui-button
+			class="combo-button"
+			bg="navigation_interface3/dropdown_on_out.bmp"
+			hover="navigation_interface3/dropdown_on_over.bmp"
+			down="navigation_interface3/dropdown_on_press.bmp"
+		></ui-button>
+		<div class="combo-list"></div>
+	</div>
+
+	<!-- The minimized window (expandedMap): two rounded boxes, the next stop and the destination -->
+	<div class="mini">
+		<div class="mini-frame"></div>
+		<div class="mini-box"></div>
+		<div class="mini-title"></div>
+		<div class="mini-icon"><ui-image src="navigation_interface3/ico_destination.bmp"></ui-image></div>
+		<div class="mini-text mini-current"></div>
+		<div class="mini-text mini-target"></div>
+		<ui-button
+			class="maximize-button"
+			bg="navigation_interface3/btn_maximize_normal.bmp"
+			hover="navigation_interface3/btn_maximize_over.bmp"
+			down="navigation_interface3/btn_maximize_press.bmp"
+		></ui-button>
+		<ui-button
+			class="mini-close"
+			bg="navigation_interface3/btn_close_normal.bmp"
+			hover="navigation_interface3/btn_close_over.bmp"
+			down="navigation_interface3/btn_close_press.bmp"
+		></ui-button>
 	</div>
 </div>

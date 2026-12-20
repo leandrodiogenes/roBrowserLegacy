@@ -5,12 +5,77 @@ import EntityManager from 'Renderer/EntityManager.js';
 import Altitude from 'Renderer/Map/Altitude.js';
 import Camera from 'Renderer/Camera.js';
 import Entity from 'Renderer/Entity/Entity.js';
+import EffectTextureCache from 'Renderer/Effects/EffectTextureCache.js';
 
 function randBetween(minimum, maximum) {
 	return parseFloat(Math.min(minimum + Math.random() * (maximum - minimum), maximum).toFixed(3));
 }
 
 const blendMode = {};
+
+// Textures of rows with `sharedTexture` (effect/ files), one per file for every instance, with the
+// number of instances using each one.
+const _sharedTextures = new Map();
+
+/**
+ * Load an effect/ texture once for every instance that asks for it.
+ *
+ * @param {WebGL2RenderingContext} gl
+ * @param {string} name file name under data/texture/effect/
+ * @param {function} onload receives the texture
+ */
+function sharedTexture(gl, name, onload) {
+	let entry = _sharedTextures.get(name);
+	if (!entry) {
+		entry = { texture: null, waiting: [], users: 0 };
+		_sharedTextures.set(name, entry);
+		Client.loadFile(`data/texture/effect/${name}`, buffer => {
+			WebGL.texture(gl, buffer, texture => {
+				if (_sharedTextures.get(name) !== entry) {
+					// Freed while loading.
+					gl.deleteTexture(texture);
+					return;
+				}
+				entry.texture = texture;
+				entry.waiting.splice(0).forEach(fn => fn(texture));
+			});
+		});
+	}
+	entry.users++;
+	if (entry.texture) {
+		onload(entry.texture);
+	} else {
+		entry.waiting.push(onload);
+	}
+}
+
+/**
+ * One instance stops using a shared texture; the last one deletes it.
+ *
+ * @param {WebGL2RenderingContext} gl
+ * @param {string} name
+ */
+function releaseSharedTexture(gl, name) {
+	const entry = _sharedTextures.get(name);
+	if (!entry || --entry.users > 0) {
+		return;
+	}
+	if (entry.texture) {
+		gl.deleteTexture(entry.texture);
+	}
+	_sharedTextures.delete(name);
+}
+
+/**
+ * Age handed to an effect's `track`: official client ticks (1/60 s) since the effect started.
+ *
+ * @param {number} startTick
+ * @param {number} tick
+ * @return {number}
+ */
+export function trackAge(startTick, tick) {
+	return ((tick - startTick) * 60) / 1000;
+}
 let _soulStrikeFirstEffect = null;
 
 class ThreeDEffect {
@@ -26,6 +91,9 @@ class ThreeDEffect {
 		this.otherEntity = EF_Init_Par.otherEntity;
 
 		this.textureName = effect.file;
+		// Many instances of one row (particles): load the effect/ texture once and share it. The class
+		// frees it when its last instance goes.
+		this.sharedTexture = !!effect.sharedTexture && /^effect\//.test(effect.file || '');
 
 		this.textureNameList = Array.isArray(effect.fileList) ? effect.fileList : [];
 		this.frameDelay = !isNaN(effect.frameDelay) ? effect.frameDelay : 10;
@@ -39,6 +107,15 @@ class ThreeDEffect {
 		this.spriteRessource = null;
 		this.playSprite = effect.playSprite ? true : false;
 		this.sprDelay = effect.sprDelay ? effect.sprDelay : 0;
+		this.fixedAction = Number.isInteger(effect.fixedAction) ? effect.fixedAction : undefined;
+		this.aimAtRelease = !!effect.aimAtRelease;
+		this._released = false;
+		this._baseAngle = effect.angle ? effect.angle : 0;
+		this._durationFn = typeof effect.duration === 'function' ? effect.duration : null;
+		this._startWorldPos =
+			this.aimAtRelease && effect.toSrc && otherPosition
+				? [otherPosition[0], otherPosition[1], otherPosition[2]]
+				: null;
 		if (effect.rotatePosX > 0) {
 			this.rotatePosX = effect.rotatePosX;
 		} else {
@@ -253,6 +330,12 @@ class ThreeDEffect {
 			this.poszStart = otherPosition[2] - position[2] + this.zOffset + this.zOffsetStart + randStart[2];
 			this.poszEnd = 0 + this.zOffset + this.zOffsetEnd + randEnd[2];
 		}
+		// Fixed [x, y] offset in cells added to the end point only (Arrow Shower's
+		// arrows to the cells around the target)
+		if (effect.endCellOffset) {
+			this.posxEnd += effect.endCellOffset[0];
+			this.posyEnd += effect.endCellOffset[1];
+		}
 
 		if (effect.size) {
 			this.sizeStartX = effect.size;
@@ -318,6 +401,12 @@ class ThreeDEffect {
 			this.sizeEndY = this.sizeStartY;
 		}
 		this.sizeSmooth = effect.sizeSmooth ? true : false;
+		// track(age): optional per-frame path for effects ported from the official client. age is in
+		// client ticks (trackAge). Returns null to draw nothing this frame, or any of { x, y, z } (cells
+		// from the effect's position, z up), size, alpha (0..1), angle (degrees), each replacing the
+		// value the other options give. sizeX / sizeY set the two sides apart, and offsetX / offsetY
+		// move the sprite on the screen plane (sprite pixels, 35 to a cell, y down).
+		this.track = typeof effect.track === 'function' ? effect.track : null;
 		this.angle = effect.angle ? effect.angle : 0;
 		this.rotate = effect.rotate ? true : false;
 		this.toAngle = effect.toAngle ? effect.toAngle : 0;
@@ -383,23 +472,25 @@ class ThreeDEffect {
 			const textureCount = this.textureNameList.length;
 
 			for (let i = 0; i < textureCount; i++) {
-				Client.loadFile(`data/texture/${this.textureNameList[i]}`, buffer => {
-					WebGL.texture(gl, buffer, texture => {
-						this.textureList[i] = texture;
-						this.loadedTextures++;
+				EffectTextureCache.getTexture(gl, `data/texture/${this.textureNameList[i]}`, texture => {
+					this.textureList[i] = texture;
+					this.loadedTextures++;
 
-						if (this.loadedTextures == textureCount) {
-							this.ready = true;
-						}
-					});
+					if (this.loadedTextures == textureCount) {
+						this.ready = true;
+					}
 				});
 			}
+		} else if (this.sharedTexture) {
+			this.sharedTextureName = this.textureName.slice('effect/'.length);
+			sharedTexture(gl, this.sharedTextureName, texture => {
+				this.texture = texture;
+				this.ready = true;
+			});
 		} else if (this.textureName) {
-			Client.loadFile(`data/texture/${this.textureName}`, buffer => {
-				WebGL.texture(gl, buffer, texture => {
-					this.texture = texture;
-					this.ready = true;
-				});
+			EffectTextureCache.getTexture(gl, `data/texture/${this.textureName}`, texture => {
+				this.texture = texture;
+				this.ready = true;
 			});
 		} else {
 			this.ready = true;
@@ -408,12 +499,43 @@ class ThreeDEffect {
 
 	free(gl) {
 		this.ready = false;
+		// Also run when an owner's effects are removed (EffectManager.remove), not only on expiry.
+		if (this.sharedTextureName) {
+			releaseSharedTexture(gl, this.sharedTextureName);
+			this.sharedTextureName = null;
+		}
 	}
 
 	render(gl, tick) {
 		if (this.startTick > tick) {
 			return;
 		} //not yet
+
+		if (this.aimAtRelease && !this._released) {
+			this._released = true;
+			if (this._startWorldPos && this.ownerEntity && this.ownerEntity.position) {
+				const targetPos = this.ownerEntity.position;
+				this.position = [targetPos[0], targetPos[1], targetPos[2]];
+				this.posxStart = this._startWorldPos[0] - this.position[0] + this.xOffset;
+				this.posyStart = this._startWorldPos[1] - this.position[1] + this.yOffset;
+				this.poszStart = this._startWorldPos[2] - this.position[2] + this.zOffset + this.zOffsetStart;
+				if (this.rotateToTarget) {
+					const dx = this.posxEnd - this.posxStart;
+					const dy = this.posyEnd - this.posyStart;
+					this.angle = this._baseAngle + 90 - Math.atan2(dy, dx) * (180 / Math.PI);
+				}
+				if (this._durationFn) {
+					this.endTick =
+						this.startTick +
+						this._durationFn({
+							Inst: {
+								otherPosition: this._startWorldPos,
+								position: this.position
+							}
+						});
+				}
+			}
+		}
 
 		if (this.blendMode > 0 && this.blendMode < 16) {
 			gl.blendFunc(gl.SRC_ALPHA, blendMode[this.blendMode]);
@@ -656,22 +778,66 @@ class ThreeDEffect {
 			SpriteRenderer.angle = this.rotateWithCamera ? this.angle + Camera.angle[1] : this.angle;
 		}
 
-		if (this.actRessource && this.spriteRessource) {
-			let entity = this.ownerEntity;
-			if (!entity) {
-				entity = new Entity();
-				entity.GID = this.AID;
-				entity.position = this.position;
-				entity.objecttype = entity.constructor.TYPE_EFFECT;
-				entity.hideShadow = true;
-				EntityManager.add(entity);
-				this.ownerEntity = entity;
+		if (this.track) {
+			const sample = this.track(trackAge(this.startTick, tick));
+			if (!sample) {
+				this.needCleanUp = this.endTick < tick;
+				return;
 			}
-			const actions =
-				this.actRessource.actions[
+			if (sample.x !== undefined) {
+				SpriteRenderer.position[0] = this.position[0] + sample.x;
+			}
+			if (sample.y !== undefined) {
+				SpriteRenderer.position[1] = this.position[1] + sample.y;
+			}
+			if (sample.z !== undefined) {
+				SpriteRenderer.position[2] = this.position[2] + sample.z;
+			}
+			if (sample.size !== undefined) {
+				sizeX = sample.size;
+				sizeY = sample.size;
+				SpriteRenderer.size[0] = sizeX;
+				SpriteRenderer.size[1] = sizeY;
+			}
+			if (sample.sizeX !== undefined) {
+				sizeX = sample.sizeX;
+				SpriteRenderer.size[0] = sizeX;
+			}
+			if (sample.sizeY !== undefined) {
+				sizeY = sample.sizeY;
+				SpriteRenderer.size[1] = sizeY;
+			}
+			SpriteRenderer.offset[0] = sample.offsetX || 0;
+			SpriteRenderer.offset[1] = sample.offsetY || 0;
+			if (sample.alpha !== undefined) {
+				alpha = Math.min(Math.max(sample.alpha, 0), 1);
+				SpriteRenderer.color[3] = alpha;
+			}
+			if (sample.angle !== undefined) {
+				SpriteRenderer.angle = this.rotateWithCamera ? sample.angle + Camera.angle[1] : sample.angle;
+			}
+		}
+
+		if (this.actRessource && this.spriteRessource) {
+			let actionIndex = 0;
+			if (this.fixedAction !== undefined) {
+				actionIndex = this.fixedAction % this.actRessource.actions.length;
+			} else {
+				let entity = this.ownerEntity;
+				if (!entity) {
+					entity = new Entity();
+					entity.GID = this.AID;
+					entity.position = this.position;
+					entity.objecttype = entity.constructor.TYPE_EFFECT;
+					entity.hideShadow = true;
+					EntityManager.add(entity);
+					this.ownerEntity = entity;
+				}
+				actionIndex =
 					(entity.action * 8 + ((Camera.direction + entity.direction + 8) % 8)) %
-						this.actRessource.actions.length
-				];
+					this.actRessource.actions.length;
+			}
+			const actions = this.actRessource.actions[actionIndex];
 			let animations;
 			const delay = this.sprDelay || actions.delay;
 			if (this.playSprite) {
@@ -702,7 +868,7 @@ class ThreeDEffect {
 				const ctE = new Int16Array(2);
 				ctE[0] = 0;
 				ctE[1] = 0;
-				if (animations.pos.length) {
+				if (this.fixedAction === undefined && animations.pos.length) {
 					ctE[0] = this.position[0] - animations.pos[0].x;
 					ctE[1] = this.position[1] - animations.pos[0].y;
 				}
@@ -753,6 +919,12 @@ class ThreeDEffect {
 			});
 		}
 
+		// A track offset is for this sprite only.
+		if (this.track) {
+			SpriteRenderer.offset[0] = 0;
+			SpriteRenderer.offset[1] = 0;
+		}
+
 		this.needCleanUp = this.endTick < tick;
 	}
 
@@ -779,6 +951,12 @@ class ThreeDEffect {
 
 	static free(gl) {
 		this.ready = false;
+		for (const entry of _sharedTextures.values()) {
+			if (entry.texture) {
+				gl.deleteTexture(entry.texture);
+			}
+		}
+		_sharedTextures.clear();
 	}
 
 	static beforeRender(gl, modelView, projection, fog, tick) {

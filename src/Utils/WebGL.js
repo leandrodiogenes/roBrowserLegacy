@@ -178,37 +178,77 @@ export function toPowerOfTwo(num) {
 }
 
 /**
- * Load an image and push it to GPU
+ * Load an image and push it to GPU, with optional error callback and decode options
  *
  * @param {object} gl context
- * @param {string} url
- * @param {function} callback once the image is on gpu
+ * @param {string|ArrayBuffer} url
+ * @param {function} onload called with WebGLTexture on success
+ * @param {function} [onerror] called when loading or GPU upload fails
+ * @param {object} [options] optional decode options forwarded to Texture.loadWithOptions
  */
-export function texture(gl, url, callback) {
-	const args = Array.prototype.slice.call(arguments, 3);
+export function loadTexture(gl, url, onload, onerror, options) {
+	uploadTexture(gl, url, null, onload && (_texture => onload(_texture)), onerror, options);
+}
 
-	Texture.load(url, function (success) {
+/**
+ * @param {object} gl
+ * @param {string|ArrayBuffer} url
+ * @param {boolean|null} alpha the client's 16-bit format to convert to, null to keep the pixels
+ * @param {function} onload called with the WebGLTexture, the image's width and height
+ * @param {function} [onerror]
+ * @param {object} [options]
+ * @param {boolean} [pad] keep the image at its size in the top-left corner of the power-of-two texture, the
+ *   rest transparent black, as the client's textures are (CTextureDX9::Upload into AdjustTextureDimensions'
+ *   size), instead of stretching it over the whole texture
+ */
+function uploadTexture(gl, url, alpha, onload, onerror, options, pad = false) {
+	function onTextureLoaded(success) {
 		if (!success) {
+			if (typeof onerror === 'function') {
+				onerror();
+			}
 			return;
+		}
+		if (alpha !== null) {
+			Texture.toClientFormat(this, alpha);
 		}
 
 		// Defensive: Check if context is lost before trying to create textures
 		if (gl.isContextLost()) {
 			console.warn('WebGL::texture - context lost, skipping texture creation');
+			if (typeof onerror === 'function') {
+				onerror();
+			}
 			return;
 		}
 		try {
 			const enableMipmap = Configs.get('enableMipmap');
+			const potWidth = toPowerOfTwo(this.width);
+			const potHeight = toPowerOfTwo(this.height);
+			let source = this;
 
-			const canvas = document.createElement('canvas');
-			canvas.width = toPowerOfTwo(this.width);
-			canvas.height = toPowerOfTwo(this.height);
-			const ctx = canvas.getContext('2d');
-			ctx.drawImage(this, 0, 0, canvas.width, canvas.height);
+			if (
+				pad ||
+				!options ||
+				!options.preserveZeroAlphaRgb ||
+				potWidth !== this.width ||
+				potHeight !== this.height
+			) {
+				const canvas = document.createElement('canvas');
+				canvas.width = potWidth;
+				canvas.height = potHeight;
+				const ctx = canvas.getContext('2d');
+				if (pad) {
+					ctx.drawImage(this, 0, 0);
+				} else {
+					ctx.drawImage(this, 0, 0, canvas.width, canvas.height);
+				}
+				source = canvas;
+			}
 
 			const _texture = gl.createTexture();
 			gl.bindTexture(gl.TEXTURE_2D, _texture);
-			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
 			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
 			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -219,12 +259,62 @@ export function texture(gl, url, callback) {
 				gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
 			}
 
-			args.unshift(_texture);
-			callback.apply(null, args);
+			if (typeof onload === 'function') {
+				onload(_texture, this.width, this.height);
+			}
 		} catch (e) {
 			console.error('WebGL::texture creation error:', e);
+			if (typeof onerror === 'function') {
+				onerror();
+			}
 		}
-	});
+	}
+
+	if (options) {
+		Texture.loadWithOptions(url, options, onTextureLoaded);
+	} else {
+		Texture.load(url, onTextureLoaded);
+	}
+}
+
+/**
+ * Load an image and push it to GPU
+ *
+ * @param {object} gl context
+ * @param {string} url
+ * @param {function} callback once the image is on gpu
+ */
+export function texture(gl, url, callback) {
+	const args = Array.prototype.slice.call(arguments, 3);
+	// the image's own size follows the caller's arguments
+	uploadTexture(gl, url, null, (_texture, width, height) => callback(_texture, ...args, width, height));
+}
+
+/**
+ * Load an image and push it to GPU as the client does: in the top-left corner of a power-of-two
+ * texture, the rest transparent black, texture coordinates spanning the whole texture
+ *
+ * @param {object} gl context
+ * @param {string|ArrayBuffer} url
+ * @param {function} callback (WebGLTexture, image width, image height) once the image is on gpu
+ * @param {function} [onerror]
+ */
+export function paddedTexture(gl, url, callback, onerror) {
+	uploadTexture(gl, url, null, callback, onerror, null, true);
+}
+
+/**
+ * Load a world texture (ground, model, water) and push it to GPU, in the client's 16-bit format
+ * (Texture.quantize16)
+ *
+ * @param {object} gl context
+ * @param {string|ArrayBuffer} url
+ * @param {boolean} alpha the file has an alpha channel (TGA, PNG): A4R4G4B4, else A1R5G5B5
+ * @param {function} callback once the image is on gpu
+ */
+export function worldTexture(gl, url, alpha, callback) {
+	const args = Array.prototype.slice.call(arguments, 4);
+	uploadTexture(gl, url, !!alpha, (_texture, width, height) => callback(_texture, ...args, width, height));
 }
 
 /**
@@ -272,6 +362,9 @@ export default {
 	createShaderProgram: createShaderProgram,
 	detectBadWebGL: detectBadWebGL,
 	toPowerOfTwo: toPowerOfTwo,
+	loadTexture: loadTexture,
 	texture: texture,
+	paddedTexture: paddedTexture,
+	worldTexture: worldTexture,
 	isWebGL2: isWebGL2
 };

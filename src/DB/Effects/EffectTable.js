@@ -11,17 +11,17 @@ import RainWeatherEffect from 'Renderer/Effects/RainWeather.js';
 import SnowWeatherEffect from 'Renderer/Effects/SnowWeather.js';
 import SakuraWeatherEffect from 'Renderer/Effects/SakuraWeatherEffect.js';
 import Camera from 'Renderer/Camera.js';
+import SkillUnitQuake from 'Renderer/Effects/SkillUnitQuake.js';
 import SwirlingAura from 'Renderer/Effects/SwirlingAura.js';
 import GroundAura from 'Renderer/Effects/GroundAura.js';
 import Level99Bubble from 'Renderer/Effects/Level99Bubble.js';
-import LevelAuraEffects from 'DB/Effects/LevelAuraEffects.js';
-import CostumeSpriteEffects from 'DB/Effects/CostumeSpriteEffects.js';
-import BodyEffects from 'DB/Effects/BodyEffects.js';
+import LevelAuraEffect from 'Renderer/Effects/LevelAuraEffect.js';
+import LevelAuraSubEffect from 'Renderer/Effects/LevelAuraSubEffect.js';
 
 import SongEffects from 'Renderer/Effects/Songs.js';
 import SoundManager from 'Audio/SoundManager.js';
 import Events from 'Core/Events.js';
-import DB from 'DB/DBManager.js';
+import { getEffectJoke, getEffectScream } from 'DB/System/SystemDatabase.js';
 import Session from 'Engine/SessionStorage.js';
 import CloudWeatherEffect from 'Renderer/Effects/CloudWeatherEffect.js';
 import FlatColorTile from 'Renderer/Effects/FlatColorTile.js';
@@ -36,10 +36,33 @@ import QuadHorn from 'Renderer/Effects/QuadHorn.js';
 import Blind from 'Renderer/Effects/Shaders/Blind.js';
 import SpiderWeb from 'Renderer/Effects/SpiderWeb.js';
 import SpiritSphere from 'Renderer/Effects/SpiritSphere.js';
+import { startCasterStrobe } from 'Renderer/Effects/CasterStrobe.js';
+import CastCone from 'Renderer/Effects/CastCone.js';
+import CastCircle from 'Renderer/Effects/CastCircle.js';
+import CastRing from 'Renderer/Effects/CastRing.js';
+import { endureEffect } from 'DB/Effects/EndureEffect.js';
+import { hit1Effect, hit2Effect, hit3Effect, hit4Effect, hit5Effect, hit6Effect } from 'DB/Effects/HitEffects.js';
+import { arrowShowerEffects } from 'DB/Effects/ArrowShowerEffects.js';
+import { arrowFlightBetween } from 'Renderer/Effects/ArrowFlight.js';
+import BoltRain from 'Renderer/Effects/BoltRain.js';
+import IceSpikes from 'Renderer/Effects/IceSpikes.js';
+import {
+	planPath as planIcePath,
+	planShards as planIceShards,
+	PATH as ICE_PATH,
+	SHARDS as ICE_SHARDS
+} from 'Renderer/Effects/IceSpikesSim.js';
+import { soulStrikeEffect } from 'DB/Effects/SoulStrikeEffect.js';
+import CastFunnel from 'Renderer/Effects/CastFunnel.js';
+import CasterMarks from 'Renderer/Effects/CasterMarks.js';
+import RotateLine from 'Renderer/Effects/RotateLine.js';
 import WarlockSphere from 'Renderer/Effects/WarlockSphere.js';
 import Altitude from 'Renderer/Map/Altitude.js';
 import Renderer from 'Renderer/Renderer.js';
 import ChatBox from 'UI/Components/ChatBox/ChatBox.js';
+import { ragEffectIds } from 'Renderer/Effects/RagEffect/RagEffectIds.js';
+import { CLIENT_EFFECT_IDS } from 'Renderer/Effects/RagEffect/ClientEffect.js';
+import Configs from 'Core/Configs.js';
 
 const ServiceEffects = SongEffects.ServiceEffects;
 const getBragiSpellNote = SongEffects.getBragiSpellNote;
@@ -64,7 +87,27 @@ const FogEffects = SongEffects.FogEffects;
 const GravityEffects = SongEffects.GravityEffects;
 const EvillandEffects = SongEffects.EvillandEffects;
 
-export default {
+/**
+ * Build an entity-attached FUNC effect entry that spawns via `createEffect(Params)`
+ * only when `Params.Init.ownerEntity` is present.
+ *
+ * @param {Function} createEffect
+ * @return {object}
+ */
+function attachedOwnerEffect(createEffect) {
+	return {
+		type: 'FUNC',
+		attachedEntity: true,
+		func: function (Params) {
+			if (!Params.Init.ownerEntity) {
+				return;
+			}
+			this.add(createEffect(Params), Params);
+		}
+	};
+}
+
+const EffectTable = {
 	/// Common parameters
 	///
 	/// - duration:
@@ -438,329 +481,17 @@ export default {
 
 	// return { // changed to export default { at the top
 
-	0: [
-		{
-			//EF_HIT1	Regular hit
-			type: '3D',
-			duplicate: 4,
-			timeBetweenDupli: 0,
-			file: 'effect/pok3.tga',
-			duration: 300,
-			alphaMax: 0.8,
-			alphaMin: 0.3,
-			fadeIn: true,
-			fadeOut: true,
-			poszStart: 1,
-			posxStart: 0,
-			posyStart: 0,
-			posxEndRand: 2,
-			posyEndRand: 2,
-			poszEndRand: 2,
-			zIndex: 1,
-			size: 10,
-			red: 1,
-			green: 1,
-			blue: 1,
-			sizeRand: 20,
-			sizeSmooth: true,
-			attachedEntity: false,
-			sparkling: true
-		}
-	],
+	0: hit1Effect,
 
-	1: [
-		{
-			alphaMax: 12,
-			angleRand: [0, 35],
-			attachedEntity: false,
-			duration: 250,
-			durationRand: [200, 350],
-			fadeOut: true,
-			fade: true,
-			file: 'effect/lens1.tga',
-			sizeEndX: 1,
-			sizeRandEndY: [250, 300],
-			sizeRandStartX: [25, 40],
-			sizeRandStartY: [10, 10],
-			circlePattern: true,
-			circleOuterSizeRand: [5, 6],
-			circleInnerSize: 2.2,
-			type: '2D',
-			overlay: true,
-			zIndex: 1,
-			wav: 'effect/ef_hit2'
-		},
-		{
-			alphaMax: 12,
-			angleRand: [50, 85],
-			attachedEntity: false,
-			duration: 250,
-			durationRand: [200, 350],
-			fadeOut: true,
-			fade: true,
-			file: 'effect/lens2.tga',
-			sizeEndX: 1,
-			sizeRandEndY: [250, 300],
-			sizeRandStartX: [25, 40],
-			sizeRandStartY: [10, 10],
-			circlePattern: true,
-			circleOuterSizeRand: [5, 6],
-			circleInnerSize: 2.2,
-			type: '2D',
-			overlay: true,
-			zIndex: 1
-		},
-		{
-			alphaMax: 12,
-			angleRand: [100, 135],
-			attachedEntity: false,
-			duration: 250,
-			durationRand: [200, 350],
-			fadeOut: true,
-			fade: true,
-			file: 'effect/lens1.tga',
-			sizeEndX: 1,
-			sizeRandEndY: [250, 300],
-			sizeRandStartX: [25, 40],
-			sizeRandStartY: [10, 10],
-			circlePattern: true,
-			circleOuterSizeRand: [5, 6],
-			circleInnerSize: 2.2,
-			type: '2D',
-			overlay: true,
-			zIndex: 1
-		},
-		{
-			alphaMax: 12,
-			angleRand: [150, 185],
-			attachedEntity: false,
-			duration: 250,
-			durationRand: [200, 350],
-			fadeOut: true,
-			fade: true,
-			file: 'effect/lens2.tga',
-			sizeEndX: 1,
-			sizeRandEndY: [250, 300],
-			sizeRandStartX: [25, 40],
-			sizeRandStartY: [10, 10],
-			circlePattern: true,
-			circleOuterSizeRand: [5, 6],
-			circleInnerSize: 2.2,
-			type: '2D',
-			overlay: true,
-			zIndex: 1
-		},
-		{
-			alphaMax: 12,
-			angleRand: [200, 235],
-			attachedEntity: false,
-			duration: 250,
-			durationRand: [200, 350],
-			fadeOut: true,
-			fade: true,
-			file: 'effect/lens1.tga',
-			sizeEndX: 1,
-			sizeRandEndY: [250, 300],
-			sizeRandStartX: [25, 40],
-			sizeRandStartY: [10, 10],
-			circlePattern: true,
-			circleOuterSizeRand: [5, 6],
-			circleInnerSize: 2.2,
-			type: '2D',
-			overlay: true,
-			zIndex: 1
-		},
-		{
-			alphaMax: 12,
-			angleRand: [255, 290],
-			attachedEntity: false,
-			duration: 250,
-			durationRand: [200, 350],
-			fadeOut: true,
-			fade: true,
-			file: 'effect/lens2.tga',
-			sizeEndX: 1,
-			sizeRandEndY: [250, 300],
-			sizeRandStartX: [25, 40],
-			sizeRandStartY: [10, 10],
-			circlePattern: true,
-			circleOuterSizeRand: [5, 6],
-			circleInnerSize: 2.2,
-			type: '2D',
-			overlay: true,
-			zIndex: 1
-		},
-		{
-			alphaMax: 12,
-			angleRand: [300, 335],
-			attachedEntity: false,
-			duration: 250,
-			durationRand: [200, 350],
-			fadeOut: true,
-			fade: true,
-			file: 'effect/lens1.tga',
-			sizeEndX: 1,
-			sizeRandEndY: [250, 300],
-			sizeRandStartX: [25, 40],
-			sizeRandStartY: [10, 10],
-			circlePattern: true,
-			circleOuterSizeRand: [5, 6],
-			circleInnerSize: 2.2,
-			type: '2D',
-			overlay: true,
-			zIndex: 1
-		},
-		{
-			alphaMax: 12,
-			angleRand: [340, 360],
-			attachedEntity: false,
-			duration: 250,
-			durationRand: [200, 350],
-			fadeOut: true,
-			fade: true,
-			file: 'effect/lens2.tga',
-			sizeEndX: 1,
-			sizeRandEndY: [250, 300],
-			sizeRandStartX: [25, 40],
-			sizeRandStartY: [10, 10],
-			circlePattern: true,
-			circleOuterSizeRand: [5, 6],
-			circleInnerSize: 2.2,
-			type: '2D',
-			overlay: true,
-			zIndex: 1
-		}
-	],
+	1: hit2Effect,
 
-	2: [
-		{
-			//EF_HIT3	Melee Skill Hit
-			type: 'CYLINDER',
-			textureName: 'lens2',
-			angleX: -90,
-			posZ: 1,
-			rotateWithCamera: true,
-			bottomSize: 0.37,
-			topSize: 1,
-			height: 4,
-			animation: 1,
-			fade: true,
-			duration: 150,
-			alphaMax: 0.8,
-			wav: 'effect/ef_hit3',
-			attachedEntity: true
-		},
-		{
-			type: 'CYLINDER',
-			textureName: 'lens2',
-			angleX: -90,
-			posZ: 1,
-			rotateWithCamera: true,
-			bottomSize: 0.37,
-			topSize: 0.37,
-			height: 4,
-			animation: 1,
-			fade: true,
-			duration: 150,
-			alphaMax: 0.8,
-			wav: 'effect/ef_hit3',
-			attachedEntity: true
-		}
-	],
+	2: hit3Effect,
 
-	3: [
-		{
-			//EF_HIT4	Melee Skill Hit
-			type: 'CYLINDER',
-			textureName: 'lens2',
-			angleX: -90,
-			posZ: 1,
-			rotateWithCamera: true,
-			bottomSize: 0.15,
-			topSize: 1,
-			height: 4,
-			animation: 1,
-			fade: true,
-			duration: 150,
-			alphaMax: 0.8,
-			wav: 'effect/ef_hit4',
-			attachedEntity: true
-		}
-	],
+	3: hit4Effect,
 
-	4: [
-		{
-			//EF_HIT5	Melee Skill Hit
-			alphaMax: 1,
-			angle: 90,
-			attachedEntity: false,
-			duration: 400,
-			fadeOut: true,
-			file: 'effect/lens2.tga',
-			posz: 1,
-			rotate: true,
-			sizeEndY: 200,
-			sizeStartY: 10,
-			sizeX: 15,
-			toAngle: 0,
-			type: '3D',
-			wav: 'effect/ef_hit5'
-		},
-		{
-			alphaMax: 1,
-			angle: 180,
-			attachedEntity: false,
-			duration: 400,
-			fadeOut: true,
-			file: 'effect/lens2.tga',
-			posz: 1,
-			rotate: true,
-			sizeEndY: 200,
-			sizeStartY: 10,
-			sizeX: 15,
-			toAngle: 90,
-			type: '3D',
-			wav: 'effect/ef_hit5'
-		}
-	],
+	4: hit5Effect,
 
-	5: [
-		{
-			//EF_HIT6	Melee Skill Hit
-			alphaMax: 1,
-			angle: 90,
-			attachedEntity: false,
-			duration: 400,
-			fadeOut: true,
-			file: 'effect/lens2.tga',
-			posz: 1,
-			rotate: true,
-			sizeEndY: 150,
-			sizeStartY: 10,
-			sizeX: 10,
-			toAngle: 0,
-			type: '2D',
-			overlay: true,
-			wav: 'effect/ef_hit6'
-		},
-		{
-			alphaMax: 1,
-			angle: 180,
-			attachedEntity: false,
-			duration: 400,
-			fadeOut: true,
-			file: 'effect/lens2.tga',
-			posz: 1,
-			rotate: true,
-			sizeEndY: 150,
-			sizeStartY: 10,
-			sizeX: 10,
-			toAngle: 90,
-			type: '2D',
-			overlay: true,
-			wav: 'effect/ef_hit6'
-		}
-	],
+	5: hit6Effect,
 
 	6: [
 		{
@@ -963,22 +694,8 @@ export default {
 	],
 
 	11: [
-		{
-			//EF_ENDURE	Endure
-			type: '3D',
-			alphaMax: 1,
-			attachedEntity: true,
-			duration: 1000,
-			fadeIn: true,
-			fadeOut: true,
-			file: 'effect/endure.tga',
-			posz: 2,
-			sizeEnd: 70,
-			sizeSmooth: true,
-			sizeStart: 200,
-			wav: 'effect/ef_endure',
-			zIndex: 10
-		}
+		// EF_ENDURE, Endure: the client's shrinking endure.tga and alpha_down streaks (EndureEffect.js)
+		...endureEffect
 	],
 
 	12: [
@@ -1084,48 +801,7 @@ export default {
 		}
 	],
 
-	15: [
-		{
-			//soul strike caster	//EF_SOULSTRIKE	Soul Strike
-			alphaMax: 1,
-			attachedEntity: true,
-			blue: 1,
-			duration: 200,
-			delayLate: 250,
-			//duplicate: -1,
-			fadeIn: true,
-			fadeOut: true,
-			file: 'effect/pok3.tga',
-			toSrc: true,
-			green: 1,
-			poszEnd: 1,
-			poszSmooth: true,
-			poszStartRand: 5,
-			poszStartRandMiddle: 6,
-			red: 1,
-			size: 50,
-			timeBetweenDupli: 150,
-			type: '3D',
-			wav: 'effect/ef_soulstrike',
-			zIndex: 1
-		},
-		{
-			type: '3D',
-			duration: 250,
-			duplicate: 5,
-			timeBetweenDupli: 20,
-			absoluteSpriteName: 'data/sprite/\xc0\xcc\xc6\xd1\xc6\xae/particle1',
-			playSprite: true,
-			toSrc: true,
-			rotateToTarget: true,
-			sizeStart: 100.0,
-			sizeEnd: 500.0,
-			zOffsetStart: 3,
-			arc: 4.0,
-			retreat: 3.0,
-			soulStrikePattern: true
-		}
-	],
+	15: soulStrikeEffect,
 
 	16: [
 		{
@@ -1196,31 +872,48 @@ export default {
 	17: [
 		{
 			//EF_MAGNUMBREAK	Magnum Break
-			type: 'CYLINDER',
-			alphaMax: 0.7,
-			animation: 4,
-			attachedEntity: true,
-			bottomSize: 4,
-			duration: 300,
-			fade: true,
-			height: 1,
-			rotate: true,
-			textureName: 'ring_yellow',
-			topSize: 6
+			// Official client parts: two flat yellow rings and a fire sphere, 30 ticks at 60 a second.
+			type: 'PRIM',
+			prim: 'ring',
+			texture: 'ring_yellow',
+			attachedEntity: false,
+			duration: 500,
+			frames: 30,
+			radiusSpeed: 1.75,
+			radiusAccel: -(1.75 / 30) * 0.5,
+			width: 12,
+			alpha: 0,
+			alphaSpeed: 254 / 15,
+			fadeOutFrame: 15,
+			wav: 'effect/ef_magnumbreak'
 		},
 		{
-			type: 'CYLINDER',
-			alphaMax: 0.6,
-			animation: 4,
-			attachedEntity: true,
-			bottomSize: 4,
-			duration: 300,
-			fade: true,
-			height: 4,
-			rotate: true,
-			textureName: '\xb4\xeb\xc6\xf8\xb9\xdf', //´ëÆø¹ß
-			topSize: 1,
-			wav: 'effect/ef_magnumbreak'
+			type: 'PRIM',
+			prim: 'sphere',
+			texture: '\xb4\xeb\xc6\xf8\xb9\xdf', //´ëÆø¹ß
+			attachedEntity: false,
+			duration: 500,
+			frames: 30,
+			radiusSpeed: 1.15,
+			radiusAccel: -(1.15 / 30) * 0.5,
+			spin: 3,
+			alpha: 0,
+			alphaSpeed: 254 / 15,
+			fadeOutFrame: 15
+		},
+		{
+			type: 'PRIM',
+			prim: 'ring',
+			texture: 'ring_yellow',
+			attachedEntity: false,
+			duration: 500,
+			frames: 30,
+			radiusSpeed: 1.75,
+			radiusAccel: -(1.75 / 30) * 0.5,
+			width: 12,
+			alpha: 0,
+			alphaSpeed: 254 / 15,
+			fadeOutFrame: 15
 		}
 	],
 
@@ -1368,29 +1061,102 @@ export default {
 		}
 	],
 
+	stonecurse_sound: [
+		{
+			// The sound the official client plays with Stone Curse's effect 23 (not part of 23 itself)
+			wav: '_stonecurse',
+			attachedEntity: true
+		}
+	],
+
 	24: [
 		{
-			//fireball caster effect (on target effect 49:)	//EF_FIREBALL	Fire Ball
+			//EF_FIREBALL	Fire Ball, played on the caster: the official client throws four fireball sprites at the
+			//target on ticks 20, 24, 28 and 32, each flying 20 ticks from 15 units up, each with its own sound.
+			//The first is plain, the next three tinted (246, 199, 76) and fainter (alpha 180, 130, 80).
 			type: '3D',
-			alphaMax: 0.2,
-			alphaMaxDelta: 0.2,
-			attachedEntity: true,
-			duration: 250,
-			delayOffset: 160,
-			delayOffsetDelta: -40,
 			spriteName: 'fireball',
 			playSprite: true,
-			duplicate: 5,
-			timeBetweenDupli: 0,
-			toSrc: true,
+			attachedEntity: false,
+			fromSrc: true,
 			rotateToTarget: true,
 			rotateWithCamera: true,
-			zOffset: 2,
-			size: 200,
+			zOffset: 3,
+			delayStart: 333,
+			duration: 333,
+			alphaMax: 1,
+			size: 130,
 			zIndex: 1
 		},
 		{
-			wav: 'effect/ef_fireball'
+			type: '3D',
+			spriteName: 'fireball',
+			playSprite: true,
+			attachedEntity: false,
+			fromSrc: true,
+			rotateToTarget: true,
+			rotateWithCamera: true,
+			zOffset: 3,
+			delayStart: 400,
+			duration: 333,
+			alphaMax: 180 / 255,
+			red: 246 / 255,
+			green: 199 / 255,
+			blue: 76 / 255,
+			size: 130,
+			zIndex: 1
+		},
+		{
+			type: '3D',
+			spriteName: 'fireball',
+			playSprite: true,
+			attachedEntity: false,
+			fromSrc: true,
+			rotateToTarget: true,
+			rotateWithCamera: true,
+			zOffset: 3,
+			delayStart: 467,
+			duration: 333,
+			alphaMax: 130 / 255,
+			red: 246 / 255,
+			green: 199 / 255,
+			blue: 76 / 255,
+			size: 130,
+			zIndex: 1
+		},
+		{
+			type: '3D',
+			spriteName: 'fireball',
+			playSprite: true,
+			attachedEntity: false,
+			fromSrc: true,
+			rotateToTarget: true,
+			rotateWithCamera: true,
+			zOffset: 3,
+			delayStart: 533,
+			duration: 333,
+			alphaMax: 80 / 255,
+			red: 246 / 255,
+			green: 199 / 255,
+			blue: 76 / 255,
+			size: 130,
+			zIndex: 1
+		},
+		{
+			wav: 'effect/ef_fireball',
+			delayWav: 333
+		},
+		{
+			wav: 'effect/ef_fireball',
+			delayWav: 400
+		},
+		{
+			wav: 'effect/ef_fireball',
+			delayWav: 467
+		},
+		{
+			wav: 'effect/ef_fireball',
+			delayWav: 533
 		}
 	],
 
@@ -1409,71 +1175,75 @@ export default {
 
 	26: [
 		{
-			//EF_ICEARROW	A sound (a swipe?)
-			//type: 'FUNC',
-			wav: 'effect/ef_icearrow%d', // Or ef_icearrow2 & ef_icearrow3 . Seems to be random
+			//EF_ICEARROW	Cold Bolt, on the target: one ice bolt per hit, 10 ticks apart from tick 12,
+			//each opening a ring_blue ring as it lands (BoltRainSim.js)
+			type: 'FUNC',
+			attachedEntity: true,
+			func: function (Params) {
+				this.add(
+					new BoltRain(Params.Init.ownerEntity.position, Params.Inst.startTick, Params.Init.hitCount, 'cold'),
+					Params
+				);
+			}
+		},
+		{
+			// One sound per cast, on tick 12
+			wav: 'effect/ef_icearrow%d',
 			rand: [1, 3],
-			attachedEntity: false
+			delayWav: 200,
+			attachedEntity: true
 		}
 	],
 
 	27: [
 		{
-			//EF_FROSTDIVER	Frost Diver (ice spikes traveling from caster to target)
-			type: 'TRAIL',
-			attachedEntity: false,
-			duration: 2500,
-			speed: 24,
-			interval: 17,
-			stopAtTarget: true,
-			overshoot: 2,
-			spread: [0.1, 0.3],
-			spawn: [
-				{
-					type: 'QuadHorn',
-					textureFile: 'effect/ice.tga',
-					attachedEntity: false,
-					duration: 670,
-					height: [0.2, 1.8],
-					offsetX: 0,
-					offsetY: 0,
-					offsetZ: 0,
-					bottomSize: [0.06, 0.22],
-					blendMode: 8,
-					rotateX: [-15, 15],
-					rotateY: [0, 360],
-					color: [1.0, 1.0, 1.0, 1.0],
-					animation: 4,
-					animationSpeed: 330,
-					riseDistance: 2.0,
-					fadeOut: 170
+			//EF_FROSTDIVER	Frost Diver, on the caster: one thin ice spike a tick along the line to the
+			//target, pushing out of the ground (IceSpikesSim.js)
+			type: 'FUNC',
+			attachedEntity: true,
+			func: function (Params) {
+				const caster = Params.Init.ownerEntity;
+				const target = Params.Init.otherEntity;
+				if (!target) {
+					return;
 				}
-			]
+				const at = [caster.position[0], caster.position[1], caster.position[2]];
+				const spikes = planIcePath((target.position[0] - at[0]) * 5, (target.position[1] - at[1]) * 5);
+				this.add(new IceSpikes(at, Params.Inst.startTick, spikes, ICE_PATH.life), Params);
+			}
 		}
 	],
 
 	28: [
 		{
-			//Frost Diver target hit	//EF_FROSTDIVER2	Frost Diver (Hitting)
+			//EF_FROSTDIVER2	Frost Diver hit, on the target: 8 wide ice spikes bursting from the feet
+			//(IceSpikesSim.js)
+			type: 'FUNC',
 			attachedEntity: true,
-			file: 'freeze', //effect/ice.tga
-			type: 'STR',
-			wav: 'effect/ef_frostdiver2'
+			func: function (Params) {
+				this.add(
+					new IceSpikes(
+						Params.Init.ownerEntity.position,
+						Params.Inst.startTick,
+						planIceShards(),
+						ICE_SHARDS.life
+					),
+					Params
+				);
+			}
+		},
+		{
+			wav: 'effect/ef_frostdiver2',
+			attachedEntity: true
 		}
 	],
 
 	29: [
 		{
-			//EF_LIGHTBOLT	Lightning Bolt
+			//EF_LIGHTBOLT	Lightning Bolt (the official client plays Lightning.str only; the wind hit is 52)
 			attachedEntity: true,
 			duplicate: 1,
 			file: 'lightning',
-			type: 'STR'
-		},
-		{
-			attachedEntity: true,
-			file: 'windhit%d',
-			rand: [1, 3],
 			type: 'STR'
 		}
 	],
@@ -1490,9 +1260,57 @@ export default {
 
 	31: [
 		{
-			//EF_FIREARROW	Weird bubbles launching from feet
-			//type: 'FUNC',
-			wav: 'effect/ef_firearrow1',
+			//EF_FIREARROW	Fire Bolt, on the target: one fire bolt per hit, 10 ticks apart from tick 12,
+			//each opening a ring_yellow ring as it lands, and a spark every 4 ticks from the newest
+			//bolt (BoltRainSim.js)
+			type: 'FUNC',
+			attachedEntity: true,
+			func: function (Params) {
+				const target = Params.Init.ownerEntity;
+				const spark = (s, startTick) => {
+					// A particle4 sprite flying from the bolt back up its line, shrinking away
+					const at = [target.position[0], target.position[1], target.position[2]];
+					this.spamEffect({
+						effect: {
+							type: '3D',
+							spriteName: 'particle4',
+							playSprite: true,
+							attachedEntity: false,
+							duration: (s.life * 1000) / 60,
+							posxStart: s.start.x / 5,
+							posyStart: s.start.y / 5,
+							poszStart: s.start.up / 5,
+							posxEnd: s.end.x / 5,
+							posyEnd: s.end.y / 5,
+							poszEnd: s.end.up / 5,
+							sizeStart: s.scale * 100,
+							sizeEnd: 1,
+							alphaMax: 1,
+							fadeOut: true,
+							zIndex: 1
+						},
+						Inst: { effectID: 31, duplicateID: 0, startTick },
+						Init: Object.assign({}, Params.Init, { position: at })
+					});
+				};
+				this.add(
+					new BoltRain(
+						target.position,
+						Params.Inst.startTick,
+						Params.Init.hitCount,
+						'fire',
+						Math.random,
+						spark
+					),
+					Params
+				);
+			}
+		},
+		{
+			// One sound per cast, on tick 12
+			wav: 'effect/ef_firearrow%d',
+			rand: [1, 3],
+			delayWav: 200,
 			attachedEntity: true
 		}
 	],
@@ -2806,10 +2624,16 @@ export default {
 	67: [
 		{
 			//EF_PROVOKE	Provoke
+			// The official client plays the sound twice: on tick 5 (83 ms) and tick 30 (500 ms)
 			type: 'STR',
 			file: 'provoke',
 			wav: 'effect/swordman_provoke',
+			delayWav: 83,
 			attachedEntity: true
+		},
+		{
+			wav: 'effect/swordman_provoke',
+			delayWav: 500
 		}
 	],
 
@@ -3152,6 +2976,15 @@ export default {
 			file: 'lord',
 			wav: 'effect/wizard_fire_ivy',
 			attachedEntity: true
+		},
+		{
+			// CRagEffect::OnProcess EF_LORD (RagEffect.cpp): MM_QUAKE, 650 ms, every 50th stateCnt below 300 while
+			// Lord.str runs (60 frames a second); its last key is frame 240, so 50, 100, 150 and 200
+			type: 'FUNC',
+			attachedEntity: false,
+			func: function (Params) {
+				[50, 100, 150, 200].forEach(frame => Camera.setQuake(Params.Inst.startTick + (frame * 1000) / 60));
+			}
 		}
 	],
 
@@ -3175,11 +3008,11 @@ export default {
 			attachedEntity: true
 		},
 		{
+			// CRagEffect::MeteorStorm (RagEffect.cpp): MM_QUAKE, 650 ms, at stateCnt 40 (60 frames a second)
 			type: 'FUNC',
-			attachedEntity: true,
+			attachedEntity: false,
 			func: function (Params) {
-				const start = Params.Inst.startTick + 600;
-				Camera.setQuake(start);
+				Camera.setQuake(Params.Inst.startTick + (40 * 1000) / 60);
 			}
 		}
 	],
@@ -3347,11 +3180,11 @@ export default {
 			attachedEntity: false
 		},
 		{
+			// CRagEffect::FirePillarBomb (RagEffect.cpp): MM_QUAKE, 650 ms, at stateCnt 35 (60 frames a second)
 			type: 'FUNC',
-			attachedEntity: true,
+			attachedEntity: false,
 			func: function (Params) {
-				const start = Params.Inst.startTick + 350;
-				Camera.setQuake(start);
+				Camera.setQuake(Params.Inst.startTick + (35 * 1000) / 60);
 			}
 		}
 	],
@@ -3883,12 +3716,11 @@ export default {
 			attachedEntity: false
 		},
 		{
+			// CRagEffect::StoneSpike (RagEffect.cpp): MM_QUAKE, CAMERA_SHAKE_DEFAULT (650 ms), at stateCnt 0
 			type: 'FUNC',
-			attachedEntity: true,
+			attachedEntity: false,
 			func: function (Params) {
-				const start = Params.Inst.startTick;
-				const duration = 200;
-				Camera.setQuake(start, duration);
+				Camera.setQuake(Params.Inst.startTick);
 			}
 		}
 	],
@@ -4180,12 +4012,12 @@ export default {
 			wav: 'effect/ef_hit2'
 		},
 		{
+			// CRagEffect::OnProcess EF_SUI_EXPLOSION (RagEffect.cpp): CAMERA_SHAKE_SHORT (200 ms) at stateCnt 3,
+			// 7 and 9 (60 frames a second)
 			type: 'FUNC',
-			attachedEntity: true,
+			attachedEntity: false,
 			func: function (Params) {
-				const start = Params.Inst.startTick;
-				const duration = 200;
-				Camera.setQuake(start, duration);
+				[3, 7, 9].forEach(frame => Camera.setQuake(Params.Inst.startTick + (frame * 1000) / 60, 200));
 			}
 		}
 	],
@@ -4315,15 +4147,14 @@ export default {
 	],
 
 	200: [
-		// EF_LEVEL99 - Normal level 99 Aura (Rising Cone / Swirling Band)
-		// Math model from original game:
-		// - Ring radius ≈ 3.9, tilt 55°, vertical amplitude 15, 315° sweep
-		// - height_k(t) = H·sin(90+9(k−10))·sin(ωt), ω=1°/frame
-		// - Spin adds (ec+3)°/frame
+		// EF_LEVEL99 - Normal level 99 Aura (Rising Cone / Swirling Band + Ground Ring)
 		{
 			type: 'FUNC',
 			attachedEntity: true,
 			func: function (Params) {
+				if (!Params.Init.ownerEntity) {
+					return;
+				}
 				this.add(
 					new SwirlingAura(
 						Params.Init.ownerEntity.position,
@@ -4332,6 +4163,19 @@ export default {
 						undefined,
 						Params.Init.auraColor
 					),
+					Params
+				);
+			}
+		},
+		{
+			type: 'FUNC',
+			attachedEntity: true,
+			func: function (Params) {
+				if (!Params.Init.ownerEntity) {
+					return;
+				}
+				this.add(
+					new GroundAura(Params.Init.ownerEntity.position, 100, 15.0, 'pikapika2.bmp', Params.Inst.startTick),
 					Params
 				);
 			}
@@ -4345,6 +4189,9 @@ export default {
 			type: 'FUNC',
 			attachedEntity: true,
 			func: function (Params) {
+				if (!Params.Init.ownerEntity) {
+					return;
+				}
 				this.add(
 					new GroundAura(
 						Params.Init.ownerEntity.position,
@@ -4366,6 +4213,9 @@ export default {
 			type: 'FUNC',
 			attachedEntity: true,
 			func: function (Params) {
+				if (!Params.Init.ownerEntity) {
+					return;
+				}
 				// Default to blue variant (flag1 = 1) unless overridden
 				let flag1 = 1;
 
@@ -4725,12 +4575,12 @@ export default {
 			attachedEntity: true
 		},
 		{
+			// CRagEffect::Potion_Berserk (RagEffect.cpp): CAMERA_SHAKE_SHORT (200 ms) at stateCnt 18 (60 frames a
+			// second)
 			type: 'FUNC',
-			attachedEntity: true,
+			attachedEntity: false,
 			func: function (Params) {
-				const start = Params.Inst.startTick + 200;
-				const duration = 200;
-				Camera.setQuake(start, duration);
+				Camera.setQuake(Params.Inst.startTick + (18 * 1000) / 60, 200);
 			}
 		}
 	],
@@ -5345,7 +5195,7 @@ export default {
 
 	233: [
 		{
-			//EF_CLOUD3	   Einbroch Industrial Clouds
+			//EF_CLOUD3	   Ground-level Clouds (SkyCloud 2)
 			type: 'FUNC',
 			attachedEntity: false,
 			func: function (Params) {
@@ -6338,7 +6188,7 @@ export default {
 			attachedEntity: true,
 			func: function (Params) {
 				if (Params.Init.ownerAID == Session.Entity.GID) {
-					const msg = DB.getRandomJoke();
+					const msg = getEffectJoke();
 					if (msg) {
 						ChatBox.onRequestTalk('', msg, ChatBox.TYPE.PUBLIC);
 					}
@@ -6354,7 +6204,7 @@ export default {
 			attachedEntity: true,
 			func: function (Params) {
 				if (Params.Init.ownerAID == Session.Entity.GID) {
-					const msg = DB.getRandomScream();
+					const msg = getEffectScream();
 					if (msg) {
 						ChatBox.onRequestTalk('', msg, ChatBox.TYPE.PUBLIC);
 					}
@@ -6419,11 +6269,12 @@ export default {
 	303: [
 		{
 			//EF_CHEMICAL2
+			// CRagEffect::OnProcess2 EF_CHEMICAL2 (RagEffect.cpp): MM_QUAKE, 650 ms, at stateCnt 44 (60 frames a
+			// second)
 			type: 'FUNC',
-			attachedEntity: true,
+			attachedEntity: false,
 			func: function (Params) {
-				const start = Params.Inst.startTick + 132;
-				Camera.setQuake(start);
+				Camera.setQuake(Params.Inst.startTick + (44 * 1000) / 60);
 			}
 		}
 	],
@@ -6547,15 +6398,24 @@ export default {
 
 	309: [
 		{
-			//EF_FIRSTAID	   First Aid
+			//EF_FIRSTAID	   First Aid: official effect 309
+			// One additive pikapika2 billboard, 4 cells across, 2.4 cells up, tinted (150, 150, 250),
+			// random roll; alpha 0 -> 80/255 over 20 ticks, held to tick 100, 0 at tick 180 (3 s).
+			// Size pulses +-5 % (one pulse every 2 s); it stays where the caster stood at launch.
 			type: '2D',
-			alphaMax: 0.2,
+			alphaMax: 80 / 255,
 			blendMode: 2,
 			file: 'effect/pikapika2.bmp',
-			fadeOut: true,
-			duration: 1000,
-			size: 100,
-			posz: 2,
+			red: 150 / 255,
+			green: 150 / 255,
+			blue: 250 / 255,
+			angleRand: [0, 359],
+			fadeInMs: 20 * (1000 / 60),
+			fadeOutStartMs: 100 * (1000 / 60),
+			duration: 180 * (1000 / 60),
+			size: 140,
+			sizePulse: { amount: 0.05, degPerTick: 3 },
+			posz: 2.4,
 			wav: '_heal_effect'
 		}
 	],
@@ -6624,8 +6484,8 @@ export default {
 			texturePath: 'hyper_novice/hn_jupitel_thunder_storm/jupitel_thunder_storm_ball/'
 		}
 	],
-
-	// Jack Frost Nova (HN_JACK_FROST_NOVA), from the client's own effect folders.
+	// Drawn once where the unit appears when the client has no ez2streffect.bson
+	// (SkillUnitFallback in SkillUnit.js)
 	ef_hn_jack_frost_nova: [
 		{
 			type: 'STR',
@@ -6644,8 +6504,8 @@ export default {
 			renderBeforeEntities: true
 		}
 	],
-
-	// Ground Gravitation (HN_GROUND_GRAVITATION), from the client's own effect folders.
+	// Drawn once where the unit appears when the client has no ez2streffect.bson
+	// (SkillUnitFallback in SkillUnit.js)
 	ef_hn_ground_gravitation: [
 		{
 			type: 'STR',
@@ -6672,11 +6532,6 @@ export default {
 			file: 'hyper_novice/hn_breakinglimit/breakinglimit/breakinglimit',
 			texturePath: 'hyper_novice/hn_breakinglimit/breakinglimit/',
 			wav: 'effect/hyper_novice/hn_breakinglimit'
-		},
-		{
-			type: 'STR',
-			file: 'hyper_novice/hn_breakinglimit/breakinglimit_buff/breakinglimit_buff',
-			texturePath: 'hyper_novice/hn_breakinglimit/breakinglimit_buff/'
 		}
 	],
 
@@ -6687,11 +6542,6 @@ export default {
 			file: 'hyper_novice/hn_rulebreak/rulebreak/rulebreak',
 			texturePath: 'hyper_novice/hn_rulebreak/rulebreak/',
 			wav: 'effect/hyper_novice/hn_rulebreak'
-		},
-		{
-			type: 'STR',
-			file: 'hyper_novice/hn_rulebreak/rulebreak_buff/rulebreak_buff',
-			texturePath: 'hyper_novice/hn_rulebreak/rulebreak_buff/'
 		}
 	],
 
@@ -8301,11 +8151,12 @@ export default {
 	],
 
 	362: [
-		{
-			//EF_LEVEL99_4	   Trancendant Level 99 Aura 1
-			//effect\\whitelight.tga
-			//Level99_3(1)
-		}
+		//EF_LEVEL99_4	   Trancendant Level 99 Aura 1
+		//effect\\whitelight.tga
+		//Level99_3(1)
+		attachedOwnerEffect(
+			Params => new Level99Bubble(Params.Init.ownerEntity.position, 'whitelight.tga', Params.Inst.startTick, 1)
+		)
 	],
 
 	363: [
@@ -8353,11 +8204,12 @@ export default {
 			file: 'effect/cross_old.bmp'
 		},
 		{
+			// CEffectPrim::PrimBubbleSwirl (PP_PRESSURE, TexturedRain kind 0): MM_QUAKE, 650 ms, at the
+			// primitive's process 33, the master's frame 32 (60 frames a second)
 			type: 'FUNC',
-			attachedEntity: true,
+			attachedEntity: false,
 			func: function (Params) {
-				const start = Params.Inst.startTick + 500;
-				Camera.setQuake(start);
+				Camera.setQuake(Params.Inst.startTick + (32 * 1000) / 60);
 			}
 		}
 	],
@@ -8780,11 +8632,12 @@ export default {
 			wav: 'effect/\xb8\xc5\xc1\xf7\x20\xc5\xa9\xb7\xa1\xbd\xac'
 		},
 		{
+			// CRagEffect::OnProcess EF_MAGICCRASHER (RagEffect.cpp): MM_QUAKE, 650 ms, at stateCnt 30 (60 frames a
+			// second)
 			type: 'FUNC',
-			attachedEntity: true,
+			attachedEntity: false,
 			func: function (Params) {
-				const start = Params.Inst.startTick + 300;
-				Camera.setQuake(start);
+				Camera.setQuake(Params.Inst.startTick + (30 * 1000) / 60);
 			}
 		}
 	],
@@ -8855,11 +8708,12 @@ export default {
 			attachedEntity: true
 		},
 		{
+			// CRagEffect::OnProcess EF_FALCONASSAULT (RagEffect.cpp): MM_QUAKE, 650 ms, at stateCnt 30 (60 frames
+			// a second)
 			type: 'FUNC',
-			attachedEntity: true,
+			attachedEntity: false,
 			func: function (Params) {
-				const start = Params.Inst.startTick + 300;
-				Camera.setQuake(start);
+				Camera.setQuake(Params.Inst.startTick + (30 * 1000) / 60);
 			}
 		}
 	],
@@ -8933,19 +8787,22 @@ export default {
 	//396: [{}],	//EF_PINKBODY	   Marionette Control (Visual Effect)
 
 	397: [
-		{
-			//EF_LEVEL99_5	   Trancended 99 Aura (Middle)
-			//effect\\ring_blue.tga
-			//Level99
-		}
+		//EF_LEVEL99_5	   Trancended 99 Aura (Middle)
+		//effect\\ring_blue.tga
+		//Level99
+		attachedOwnerEffect(
+			Params => new SwirlingAura(Params.Init.ownerEntity.position, 'ring_blue.tga', Params.Inst.startTick)
+		)
 	],
 
 	398: [
-		{
-			//EF_LEVEL99_6	   Trancended 99 Aura (Bottom)
-			//effect\\pikapika2.bmp
-			//Level99_2
-		}
+		//EF_LEVEL99_6	   Trancended 99 Aura (Bottom)
+		//effect\\pikapika2.bmp
+		//Level99_2
+		attachedOwnerEffect(
+			Params =>
+				new GroundAura(Params.Init.ownerEntity.position, 100, 15.0, 'pikapika2.bmp', Params.Inst.startTick)
+		)
 	],
 	399: [
 		{
@@ -9474,7 +9331,28 @@ export default {
 		}
 	],
 
-	//441: [{}],	//EF_BLUECASTING	   Comfort Skills Cast Aura
+	441: [
+		{
+			//EF_BLUECASTING	   Blue cast aura (Comfort skills, Star Emperor skills)
+			// Same as the yellow (12) and white (58) cast auras in the official client, with ring_blue.
+			alphaMax: 0.8,
+			animation: 2,
+			attachedEntity: true,
+			blendMode: 2,
+			blue: 1,
+			bottomSize: 1,
+			fade: true,
+			green: 1,
+			height: 4,
+			red: 1,
+			rotate: true,
+			textureName: 'ring_blue',
+			topSize: 5,
+			type: 'CYLINDER',
+			wav: 'effect/ef_beginspell'
+		}
+	],
+
 	//442: [{}],	//EF_RUN	   Foot Prints caused by Sprint.
 	//443: [{}],	//EF_STOPRUN	   (Nothing)
 
@@ -10471,8 +10349,8 @@ export default {
 			wav: 'effect/spirit_handler/sh_colors_of_hyun_rok'
 		}
 	],
-
-	// Hyunrok Breeze (SH_HYUN_ROKS_BREEZE), from the client's own effect folders.
+	// Drawn once where the unit appears when the client has no ez2streffect.bson
+	// (SkillUnitFallback in SkillUnit.js)
 	ef_sh_hyun_roks_breeze: [
 		{
 			type: 'STR',
@@ -10509,19 +10387,6 @@ export default {
 			texturePath: 'spirit_handler/sh_temporary_communion/temporary_communion/',
 			min: 'spirit_handler/sh_temporary_communion/temporary_communion/min_temporary_communion',
 			wav: 'effect/spirit_handler/sh_temporary_communion'
-		},
-		{
-			type: 'STR',
-			file: 'spirit_handler/sh_temporary_communion/temporary_communion_buff/temporary_communion_buff',
-			texturePath: 'spirit_handler/sh_temporary_communion/temporary_communion_buff/',
-			min: 'spirit_handler/sh_temporary_communion/temporary_communion_buff/min_temporary_communion_buff'
-		},
-		{
-			type: 'STR',
-			file: 'spirit_handler/sh_temporary_communion/temporary_communion_buff_bottom/temporary_communion_buff_bottom',
-			texturePath: 'spirit_handler/sh_temporary_communion/temporary_communion_buff_bottom/',
-			min: 'spirit_handler/sh_temporary_communion/temporary_communion_buff_bottom/min_temporary_communion_buff_bottom',
-			renderBeforeEntities: true
 		}
 	],
 
@@ -10558,9 +10423,13 @@ export default {
 	ef_sh_chul_ho_battering_cast: [
 		{
 			type: 'STR',
+			castLoop: true,
+			attachedEntity: true,
 			file: 'spirit_handler/sh_chul_ho_battering/chul_ho_battering_cast/chul_ho_battering_cast',
 			texturePath: 'spirit_handler/sh_chul_ho_battering/chul_ho_battering_cast/',
-			min: 'spirit_handler/sh_chul_ho_battering/chul_ho_battering_cast/min_chul_ho_battering_cast'
+			min: 'spirit_handler/sh_chul_ho_battering/chul_ho_battering_cast/min_chul_ho_battering_cast',
+			wav: 'effect/ef_beginspell',
+			yOffset: 10
 		}
 	],
 
@@ -10596,16 +10465,23 @@ export default {
 	ef_sh_hyun_rok_spirit_power_cast: [
 		{
 			type: 'STR',
+			castLoop: true,
+			attachedEntity: true,
 			file: 'spirit_handler/sh_hyun_rok_spirit_power/hyun_rok_spirit_power_cast/hyun_rok_spirit_power_cast',
 			texturePath: 'spirit_handler/sh_hyun_rok_spirit_power/hyun_rok_spirit_power_cast/',
-			min: 'spirit_handler/sh_hyun_rok_spirit_power/hyun_rok_spirit_power_cast/min_hyun_rok_spirit_power_cast'
+			min: 'spirit_handler/sh_hyun_rok_spirit_power/hyun_rok_spirit_power_cast/min_hyun_rok_spirit_power_cast',
+			wav: 'effect/ef_beginspell',
+			yOffset: 10
 		},
 		{
 			type: 'STR',
+			castLoop: true,
+			attachedEntity: true,
 			file: 'spirit_handler/sh_hyun_rok_spirit_power/hyun_rok_spirit_power_cast_bottom/hyun_rok_spirit_power_cast_bottom',
 			texturePath: 'spirit_handler/sh_hyun_rok_spirit_power/hyun_rok_spirit_power_cast_bottom/',
 			min: 'spirit_handler/sh_hyun_rok_spirit_power/hyun_rok_spirit_power_cast_bottom/min_hyun_rok_spirit_power_cast_bottom',
-			renderBeforeEntities: true
+			renderBeforeEntities: true,
+			yOffset: 10
 		}
 	],
 
@@ -10677,7 +10553,25 @@ export default {
 		}
 	],
 
-	//502: [{}],	//EF_PIERCEBODY	   Player Become Yellow with Yellow Aura
+	502: [
+		{
+			//EF_PIERCEBODY	   Player Become Yellow with Yellow Aura
+			// Spiral Pierce Max cast (official client): for the cast time, at most 141
+			// ticks, the caster flickers yellow (drawn adding light) and white each
+			// tick, with a glow copy round it (CasterMarks.js).
+			type: 'FUNC',
+			attachedEntity: true,
+			castLoop: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CasterMarks(Params.Init.ownerEntity, Params.Inst.startTick, Params.Init.duration / 16, 502),
+					Params
+				);
+			}
+		}
+	],
+
 	//503: [{}],	//EF_SOULLINK	   Soul Link Word
 
 	504: [
@@ -11009,11 +10903,12 @@ export default {
 	512: [
 		{
 			//EF_CHEMICAL2DASH	   Chain Crush Combo
+			// CRagEffect::OnProcess3 EF_CHEMICAL2DASH (RagEffect.cpp): MM_QUAKE, 650 ms, at stateCnt 44 (60
+			// frames a second)
 			type: 'FUNC',
-			attachedEntity: true,
+			attachedEntity: false,
 			func: function (Params) {
-				const start = Params.Inst.startTick + 132;
-				Camera.setQuake(start);
+				Camera.setQuake(Params.Inst.startTick + (44 * 1000) / 60);
 			}
 		}
 	],
@@ -11030,7 +10925,8 @@ export default {
 						Params.Init.position[0],
 						Params.Init.position[1],
 						Params.Inst.endTick,
-						Params.Init.otherEntity
+						Params.Init.otherEntity,
+						Params.Inst.startTick
 					),
 					Params
 				);
@@ -11042,7 +10938,7 @@ export default {
 
 	515: [
 		{
-			//EF_CLOUD4	   Airplane Cloud
+			//EF_CLOUD4	   Einbroch Industrial Fog (SkyCloud 3)
 			type: 'FUNC',
 			attachedEntity: false,
 			func: function (Params) {
@@ -11053,7 +10949,7 @@ export default {
 
 	516: [
 		{
-			//EF_CLOUD5	   Thanathos Cloud
+			//EF_CLOUD5	   Airplane Clouds (SkyCloud 4)
 			type: 'FUNC',
 			attachedEntity: false,
 			func: function (Params) {
@@ -11103,12 +10999,12 @@ export default {
 			}
 		},
 		{
+			// UNT_GRAVITATION: CSkill::OnProcess (MsgEffect.cpp) launches EF_GRAVITATION, whose
+			// CRagEffect::Gravitation sends MM_QUAKE, CAMERA_SHAKE_DEFAULT (650 ms), at stateCnt 0
 			type: 'FUNC',
-			attachedEntity: true,
+			attachedEntity: false,
 			func: function (Params) {
-				const start = Params.Inst.startTick;
-				const duration = 200;
-				Camera.setQuake(start, duration);
+				Camera.setQuake(Params.Inst.startTick);
 			}
 		}
 	],
@@ -11355,11 +11251,12 @@ export default {
 	537: [
 		{
 			//EF_ACIDDEMON	   Acid Demonstration
+			// CRagEffect::OnProcess3 EF_ACIDDEMON (RagEffect.cpp): MM_QUAKE, 650 ms, at stateCnt 5 (60 frames a
+			// second)
 			type: 'FUNC',
-			attachedEntity: true,
+			attachedEntity: false,
 			func: function (Params) {
-				const start = Params.Inst.startTick + 200;
-				Camera.setQuake(start);
+				Camera.setQuake(Params.Inst.startTick + (5 * 1000) / 60);
 			}
 		}
 	],
@@ -11423,12 +11320,14 @@ export default {
 	563: [
 		{
 			//EF_SCREEN_QUAKE	   Earthquake Effect (Juperos Elevator)
+			// CRagEffect::OnProcess3 EF_SCREEN_QUAKE (RagEffect.cpp): MM_QUAKE, 650 ms, every 5th frame of the
+			// first 100 (60 frames a second): the shake goes on from frame 0 to 650 ms after frame 95
 			type: 'FUNC',
-			attachedEntity: true,
+			attachedEntity: false,
 			func: function (Params) {
-				const start = Params.Inst.startTick;
-				const duration = 200;
-				Camera.setQuake(start, duration);
+				for (let frame = 0; frame < 100; frame += 5) {
+					Camera.setQuake(Params.Inst.startTick + (frame * 1000) / 60);
+				}
 			}
 		}
 	],
@@ -11863,14 +11762,21 @@ export default {
 			type: 'STR',
 			file: 'sky_emperor/ske_sky_moon/sky_moon_cast/sky_moon_cast',
 			texturePath: 'sky_emperor/ske_sky_moon/sky_moon_cast/',
-			min: 'sky_emperor/ske_sky_moon/sky_moon_cast/min_sky_moon_cast'
+			min: 'sky_emperor/ske_sky_moon/sky_moon_cast/min_sky_moon_cast',
+			wav: 'effect/ef_beginspell',
+			castLoop: true,
+			yOffset: 10,
+			attachedEntity: true
 		},
 		{
 			type: 'STR',
 			file: 'sky_emperor/ske_sky_moon/sky_moon_cast_bottom/sky_moon_cast_bottom',
 			texturePath: 'sky_emperor/ske_sky_moon/sky_moon_cast_bottom/',
 			min: 'sky_emperor/ske_sky_moon/sky_moon_cast_bottom/min_sky_moon_cast_bottom',
-			renderBeforeEntities: true
+			castLoop: true,
+			yOffset: 10,
+			renderBeforeEntities: true,
+			attachedEntity: true
 		}
 	],
 
@@ -12138,6 +12044,14 @@ export default {
 			wav: 'effect/ef_icearrow%d',
 			rand: [1, 3],
 			attachedEntity: true
+		},
+		{
+			// CRagEffect::EarthSpike(2) (RagEffect.cpp): CAMERA_SHAKE_SHORT (200 ms) at stateCnt 0
+			type: 'FUNC',
+			attachedEntity: false,
+			func: function (Params) {
+				Camera.setQuake(Params.Inst.startTick, 200);
+			}
 		}
 	],
 
@@ -12456,13 +12370,12 @@ export default {
 			attachedEntity: true
 		},
 		{
+			// CRagEffect::OnProcess3 EF_NPC_EARTHQUAKE (RagEffect.cpp): MM_QUAKE, 650 ms, at stateCnt 0, 35 and
+			// 70 (60 frames a second)
 			type: 'FUNC',
-			attachedEntity: true,
-			duplicate: 3,
-			timeBetweenDupli: 35,
+			attachedEntity: false,
 			func: function (Params) {
-				const start = Params.Inst.startTick;
-				Camera.setQuake(start);
+				[0, 35, 70].forEach(frame => Camera.setQuake(Params.Inst.startTick + (frame * 1000) / 60));
 			}
 		}
 	],
@@ -12478,11 +12391,12 @@ export default {
 			attachedEntity: true
 		},
 		{
+			// CRagEffect::OnProcess3 EF_DRAGONFEAR (RagEffect.cpp): MM_QUAKE, 650 ms, at stateCnt 1 (60 frames a
+			// second)
 			type: 'FUNC',
-			attachedEntity: true,
+			attachedEntity: false,
 			func: function (Params) {
-				const start = Params.Inst.startTick;
-				Camera.setQuake(start);
+				Camera.setQuake(Params.Inst.startTick + (1 * 1000) / 60);
 			}
 		}
 	],
@@ -12767,8 +12681,8 @@ export default {
 			wav: 'effect/soul_ascetic/soa_soul_gathering'
 		}
 	],
-
-	// Totem Of Tutelary (SOA_TOTEM_OF_TUTELARY), from the client's own effect folders.
+	// Drawn once where the unit appears when the client has no ez2streffect.bson
+	// (SkillUnitFallback in SkillUnit.js)
 	ef_soa_totem_of_tutelary: [
 		{
 			type: 'STR',
@@ -12896,12 +12810,6 @@ export default {
 			texturePath: 'soul_ascetic/soa_soul_of_heaven_and_earth/soul_of_heaven_and_earth/',
 			min: 'soul_ascetic/soa_soul_of_heaven_and_earth/soul_of_heaven_and_earth/min_soul_of_heaven_and_earth',
 			wav: 'effect/soul_ascetic/soa_soul_of_heaven_and_earth'
-		},
-		{
-			type: 'STR',
-			file: 'soul_ascetic/soa_soul_of_heaven_and_earth/soul_of_heaven_and_earth_buff/soul_of_heaven_and_earth_buff',
-			texturePath: 'soul_ascetic/soa_soul_of_heaven_and_earth/soul_of_heaven_and_earth_buff/',
-			min: 'soul_ascetic/soa_soul_of_heaven_and_earth/soul_of_heaven_and_earth_buff/min_soul_of_heaven_and_earth_buff'
 		}
 	],
 
@@ -13213,15 +13121,6 @@ export default {
 			animationSpeed: 250,
 			animationOut: true,
 			wav: 'effect/wizard_earthspike'
-		},
-		{
-			type: 'FUNC',
-			attachedEntity: true,
-			func: function (Params) {
-				const start = Params.Inst.startTick;
-				const duration = 200;
-				Camera.setQuake(start, duration);
-			}
 		}
 	],
 
@@ -13393,6 +13292,15 @@ export default {
 			type: 'STR',
 			file: '\xb9\xf6\xbc\xad\xc5\xa9',
 			attachedEntity: true
+		},
+		{
+			// CRagEffect::Potion_Awakening (RagEffect.cpp): CAMERA_SHAKE_SHORT (200 ms) at stateCnt 18 (60 frames
+			// a second)
+			type: 'FUNC',
+			attachedEntity: false,
+			func: function (Params) {
+				Camera.setQuake(Params.Inst.startTick + (18 * 1000) / 60, 200);
+			}
 		}
 	],
 
@@ -14393,6 +14301,14 @@ export default {
 			type: 'STR',
 			file: 'powerswing',
 			attachedEntity: true
+		},
+		{
+			// CRagEffect::FirePillarBomb (RagEffect.cpp): MM_QUAKE, 650 ms, at stateCnt 35 (60 frames a second)
+			type: 'FUNC',
+			attachedEntity: false,
+			func: function (Params) {
+				Camera.setQuake(Params.Inst.startTick + (35 * 1000) / 60);
+			}
 		}
 	],
 
@@ -14488,6 +14404,15 @@ export default {
 		{
 			//EF_TETRA	   Tetra Vortex [S]
 			wav: 'effect/wl_tetravortex'
+		},
+		{
+			// CRagEffect::OnProcess3 EF_TETRA (RagEffect.cpp): MM_QUAKE, 650 ms, at stateCnt 0, 40 and 80 (60
+			// frames a second)
+			type: 'FUNC',
+			attachedEntity: false,
+			func: function (Params) {
+				[0, 40, 80].forEach(frame => Camera.setQuake(Params.Inst.startTick + (frame * 1000) / 60));
+			}
 		}
 	],
 
@@ -14531,7 +14456,37 @@ export default {
 		}
 	],
 
-	//812: [{}],	//EF_BLACKBODY	   Black expanding aura
+	812: [
+		{
+			//EF_BLACKBODY	   Black expanding aura
+			// Kunai - Nightmare's cast start (official client, 60 ticks a second): a level
+			// square of near-black fashasha.tga streaks one cell up, spreading fast for
+			// 10 ticks and then slowly, fading out from tick 30 to its end on tick 57.
+			type: 'PRIM',
+			prim: 'quad',
+			texture: 'fashasha',
+			attachedEntity: false,
+			duration: (57 * 1000) / 60,
+			frames: 57,
+			color: [10, 10, 10],
+			height: 5,
+			sizeSpeed: 1.5,
+			sizeAccel: 1.5 / 14,
+			sizeChangeFrame: 10,
+			sizeChangeSpeed: 0.1,
+			sizeChangeAccel: 0.1 / 30,
+			alpha: 254,
+			fadeOutFrame: 30
+		},
+		{
+			// The caster strobes black and white on ticks 6 to 60, then recovers (CasterStrobe.js).
+			type: 'FUNC',
+			attachedEntity: true,
+			func: function (Params) {
+				startCasterStrobe(Params.Init.ownerEntity);
+			}
+		}
+	],
 
 	813: [
 		{
@@ -14634,8 +14589,42 @@ export default {
 		}
 	],
 
-	//830: [{}],	//EF_BEGINSPELL_N1	   Blue aura (Arch Bishop cast animation)
-	//831: [{}],	//EF_BEGINSPELL_N2	   Blue cone [S]
+	830: [
+		{
+			//EF_BEGINSPELL_N1	   Blue aura (Arch Bishop cast animation)
+			// The official client's two pulsing bubble crowns, light blue and white (CastConeSim.js).
+			type: 'FUNC',
+			attachedEntity: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CastCone(Params.Init.ownerEntity.position, Params.Inst.startTick, Params.Init.duration, {
+						pulse: true
+					}),
+					Params
+				);
+			}
+		}
+	],
+
+	831: [
+		{
+			//EF_BEGINSPELL_N2	   Blue cone cast aura (Enchanting Sky)
+			// The official client's bubble cone in blue, over two blue squares on the ground (CastConeSim.js).
+			type: 'FUNC',
+			attachedEntity: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CastCone(Params.Init.ownerEntity.position, Params.Inst.startTick, Params.Init.duration, {
+						variant: 0,
+						ground: true
+					}),
+					Params
+				);
+			}
+		}
+	],
 
 	832: [
 		{
@@ -14663,12 +14652,99 @@ export default {
 	//837: [{}],	//EF_ROLLINGCAST	   Casting [S]
 	//838: [{}],	//EF_WATER_BELOW	   Watery aura
 	//839: [{}],	//EF_WATER_FADE	   [Client Error]
-	//840: [{}],	//EF_BEGINSPELL_N3	   Red cone
-	//841: [{}],	//EF_BEGINSPELL_N4	   Green cone
-	//842: [{}],	//EF_BEGINSPELL_N5	   Yellow cone
-	//843: [{}],	//EF_BEGINSPELL_N6	   White cone
+
+	840: [
+		{
+			//EF_BEGINSPELL_N3	   Red cone cast aura
+			// The official client's bubble cone in red, with no squares on the ground (CastConeSim.js).
+			type: 'FUNC',
+			attachedEntity: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CastCone(Params.Init.ownerEntity.position, Params.Inst.startTick, Params.Init.duration, {
+						variant: 3
+					}),
+					Params
+				);
+			}
+		}
+	],
+
+	841: [
+		{
+			//EF_BEGINSPELL_N4	   Green cone cast aura
+			// The official client's bubble cone in green, with no squares on the ground (CastConeSim.js).
+			type: 'FUNC',
+			attachedEntity: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CastCone(Params.Init.ownerEntity.position, Params.Inst.startTick, Params.Init.duration, {
+						variant: 4
+					}),
+					Params
+				);
+			}
+		}
+	],
+
+	842: [
+		{
+			//EF_BEGINSPELL_N5	   Yellow cone cast aura
+			// The official client's bubble cone in yellow, with no squares on the ground (CastConeSim.js).
+			type: 'FUNC',
+			attachedEntity: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CastCone(Params.Init.ownerEntity.position, Params.Inst.startTick, Params.Init.duration, {
+						variant: 5
+					}),
+					Params
+				);
+			}
+		}
+	],
+
+	843: [
+		{
+			//EF_BEGINSPELL_N6	   White cone cast aura
+			// The official client's bubble cone in white, with no squares on the ground (CastConeSim.js).
+			type: 'FUNC',
+			attachedEntity: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CastCone(Params.Init.ownerEntity.position, Params.Inst.startTick, Params.Init.duration, {
+						variant: 6
+					}),
+					Params
+				);
+			}
+		}
+	],
+
 	//844: [{}],	//EF_BEGINSPELL_N7	   Purple cone
-	//845: [{}],	//EF_BEGINSPELL_N8	   light-bluish turquoise cone
+
+	845: [
+		{
+			//EF_BEGINSPELL_N8	   Turquoise cone cast aura (All in the Sky)
+			// The official client's bubble cone in turquoise, with no squares on the ground (CastConeSim.js).
+			type: 'FUNC',
+			attachedEntity: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CastCone(Params.Init.ownerEntity.position, Params.Inst.startTick, Params.Init.duration, {
+						variant: 8
+					}),
+					Params
+				);
+			}
+		}
+	],
+
 	//846: [{}],	//EF_WATER_SMOKE	   (Nothing)
 
 	847: [
@@ -14948,9 +15024,13 @@ export default {
 	ef_ss_raidenpou_cast: [
 		{
 			type: 'STR',
+			castLoop: true,
+			attachedEntity: true,
 			file: 'shinkiro_shiranui/ss_raidenpou/new_raidenpou_cast/new_raidenpou_cast',
 			texturePath: 'shinkiro_shiranui/ss_raidenpou/new_raidenpou_cast/',
-			min: 'shinkiro_shiranui/ss_raidenpou/new_raidenpou_cast/min_new_raidenpou_cast'
+			min: 'shinkiro_shiranui/ss_raidenpou/new_raidenpou_cast/min_new_raidenpou_cast',
+			wav: 'effect/ef_beginspell',
+			yOffset: 8
 		}
 	],
 
@@ -15555,6 +15635,15 @@ export default {
 			file: 'effect/shield.bmp',
 			delayWav: 500,
 			wav: 'effect/lg_shieldpress'
+		},
+		{
+			// CEffectPrim::PrimBubbleSwirl (PP_PRESSURE, TexturedRain kind 0): MM_QUAKE, 650 ms, at the
+			// primitive's process 33, the master's frame 32 (60 frames a second)
+			type: 'FUNC',
+			attachedEntity: false,
+			func: function (Params) {
+				Camera.setQuake(Params.Inst.startTick + (32 * 1000) / 60);
+			}
 		}
 	],
 
@@ -15581,7 +15670,29 @@ export default {
 		}
 	],
 
-	//911: [{}],	//EF_GREENCASTING	   Green castish animation [S]
+	911: [
+		{
+			// EF_GREENCASTING (Totem of Tutelary cast): the cast-aura ring in ring_white.tga,
+			// argument 15 (green (100, 255, 100), additive), twice (CastRingSim.js).
+			type: 'FUNC',
+			attachedEntity: true,
+			castLoop: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CastRing(
+						Params.Init.ownerEntity.position,
+						Params.Inst.startTick,
+						Params.Init.duration,
+						'ring_white.tga',
+						[15, 15]
+					),
+					Params
+				);
+			}
+		}
+	],
+
 	//912: [{}],	//EF_WALLOFTHORN	   Wall of Thorns unit (green fog cloud)
 	//913: [{}],	//EF_FIREBALL5	   Magic projectiles
 	//914: [{}],	//EF_THROWITEM11	   (Nothing)
@@ -15665,6 +15776,40 @@ export default {
 			size: 100,
 			zIndex: 1,
 			file: 'effect/cross1.bmp'
+		},
+		{
+			// CEffectPrim::PrimBubbleSwirl (PP_PRESSURE) for each of TexturedRain's three kind 4 spears: falling,
+			// it sends MM_QUAKE (650 ms) the frame it is at y -60 or lower and faces 250..280 degrees, and again
+			// at its process 33 if that came first (60 frames a second)
+			type: 'FUNC',
+			attachedEntity: false,
+			func: function (Params) {
+				for (let spear = 0; spear < 3; ++spear) {
+					let y = -115 - Math.floor(Math.random() * 56);
+					let angle = Math.floor(Math.random() * 360);
+					let falling = true;
+					for (let process = 1; process <= 300; ++process) {
+						if (falling) {
+							angle -= 15;
+							if (angle < 0) {
+								angle += 360;
+							}
+							y += 3;
+							if (y >= -60 && angle >= 250 && angle <= 280) {
+								falling = false;
+								Camera.setQuake(Params.Inst.startTick + ((process - 1) * 1000) / 60);
+							}
+						} else {
+							if (process === 33) {
+								Camera.setQuake(Params.Inst.startTick + (32 * 1000) / 60);
+							}
+							if (process >= 33) {
+								break;
+							}
+						}
+					}
+				}
+			}
 		}
 	],
 
@@ -15684,7 +15829,32 @@ export default {
 	//931: [{}],	//EF_LINKPARTICLE2	   (Nothing)
 	//932: [{}],	//EF_SOULLIGHT3	   Firefly
 	//933: [{}],	//EF_CHAREFFECT	   [Client Crash]
-	//934: [{}],	//EF_GUMGANG6	   White, castishly expanding cone
+
+	934: [
+		{
+			//EF_GUMGANG6	   White, castishly expanding cone
+			// Nightmare Erasion cast (official client): four rings of ring_white.tga
+			// opening out round the caster for 50 ticks (CastFunnelSim.js). The effect
+			// lives 300 ticks whatever the cast time, and a cancelled cast keeps it.
+			type: 'FUNC',
+			attachedEntity: true,
+			func: function (Params) {
+				this.add(
+					new CastFunnel(Params.Init.ownerEntity.position, Params.Inst.startTick, 300, 'ring_white.tga'),
+					Params
+				);
+			}
+		},
+		{
+			// ...and the caster drawn adding light, with a glow copy, two ticks out of four on ticks 12 to 33.
+			type: 'FUNC',
+			attachedEntity: true,
+			func: function (Params) {
+				this.add(new CasterMarks(Params.Init.ownerEntity, Params.Inst.startTick, 300, 934), Params);
+			}
+		}
+	],
+
 	//935: [{}],	//EF_FIREBALL6	   Green magic projectile
 	//936: [{}],	//EF_GUMGANG7	   Red, castishly expanding cone
 	//937: [{}],	//EF_GUMGANG8	   Yellow, castishly expanding cone
@@ -15695,7 +15865,16 @@ export default {
 	//942: [{}],	//EF_WATERBALL3	   Expanding, white dome
 	//943: [{}],	//EF_HEAL_N2	   Green, fluffy projectile
 	//944: [{}],	//EF_RAIN_PARTICLE2	   Falling gems
-	//945: [{}],	//EF_CLOUD9	   (Nothing)
+	945: [
+		{
+			//EF_CLOUD9	   Stars (Star_Effect)
+			type: 'FUNC',
+			attachedEntity: false,
+			func: function (Params) {
+				CloudWeatherEffect.startOrRestart(Params);
+			}
+		}
+	],
 	//946: [{}],	//EF_YELLOWFLY3	   Floating lights
 	//947: [{}],	//EF_EL_GUST	   Blue lightning sphere
 	//948: [{}],	//EF_EL_BLAST	   Two blue lightning spheres
@@ -15774,6 +15953,90 @@ export default {
 			type: 'STR',
 			file: 'vash00',
 			attachedEntity: true
+		}
+	],
+
+	976: [
+		{
+			// EF_LEVEL99_ORB1 - Blue falling aura orbs (CLevel99Orb1Effect)
+			type: 'FUNC',
+			attachedEntity: true,
+			func: function (Params) {
+				if (!Params.Init.ownerEntity) {
+					return;
+				}
+				this.add(
+					new Level99Bubble(Params.Init.ownerEntity.position, 'whitelight.tga', Params.Inst.startTick, 1),
+					Params
+				);
+			}
+		}
+	],
+
+	977: [
+		{
+			// EF_LEVEL99_ORB2 - Baby falling aura rings (CLevel99Orb2Effect)
+			type: 'FUNC',
+			attachedEntity: true,
+			func: function (Params) {
+				if (!Params.Init.ownerEntity) {
+					return;
+				}
+				this.add(
+					new Level99Bubble(
+						Params.Init.ownerEntity.position,
+						'freezing_circle.bmp',
+						Params.Inst.startTick,
+						0,
+						{ baseRadius: 1.0, passCount: 2 }
+					),
+					Params
+				);
+			}
+		}
+	],
+
+	978: [
+		{
+			// EF_LEVEL150 - Level 150 primary aura (blue bubble rings + shocks)
+			type: 'FUNC',
+			attachedEntity: true,
+			func: function (Params) {
+				if (!Params.Init.ownerEntity) {
+					return;
+				}
+				this.add(new LevelAuraEffect(Params.Init.ownerEntity.position, Params.Inst.startTick, 978), Params);
+			}
+		}
+	],
+
+	979: [
+		{
+			// EF_LEVEL150_SUB - Level 150 secondary aura (blue pulse flares)
+			type: 'FUNC',
+			attachedEntity: true,
+			func: function (Params) {
+				if (!Params.Init.ownerEntity) {
+					return;
+				}
+				this.add(new LevelAuraSubEffect(Params.Init.ownerEntity.position, Params.Inst.startTick, 979), Params);
+			}
+		}
+	],
+
+	986: [
+		{
+			//EF_ROTATE_LINE_GRAY	   Gray ribbons spiralling around the caster (Huuma / Kunai cast)
+			// The official client's CRotateLineEffect: four cloud11.tga ribbons for the cast time (RotateLineSim.js).
+			type: 'FUNC',
+			attachedEntity: true,
+			castLoop: true,
+			func: function (Params) {
+				this.add(
+					new RotateLine(Params.Init.ownerEntity.position, Params.Inst.startTick, Params.Init.duration, 986),
+					Params
+				);
+			}
 		}
 	],
 
@@ -15856,6 +16119,34 @@ export default {
 			type: 'STR',
 			file: 'dust',
 			attachedEntity: true
+		}
+	],
+
+	1022: [
+		{
+			// EF_LEVEL160 - Level 160 primary aura (yellow bubble rings + shocks)
+			type: 'FUNC',
+			attachedEntity: true,
+			func: function (Params) {
+				if (!Params.Init.ownerEntity) {
+					return;
+				}
+				this.add(new LevelAuraEffect(Params.Init.ownerEntity.position, Params.Inst.startTick, 1022), Params);
+			}
+		}
+	],
+
+	1023: [
+		{
+			// EF_LEVEL160_SUB - Level 160 secondary aura (yellow pulse flares)
+			type: 'FUNC',
+			attachedEntity: true,
+			func: function (Params) {
+				if (!Params.Init.ownerEntity) {
+					return;
+				}
+				this.add(new LevelAuraSubEffect(Params.Init.ownerEntity.position, Params.Inst.startTick, 1023), Params);
+			}
 		}
 	],
 
@@ -16994,6 +17285,17 @@ export default {
 		}
 	],
 
+	1045: [
+		{
+			//EF_CLOUD10
+			type: 'FUNC',
+			attachedEntity: false,
+			func: function (Params) {
+				CloudWeatherEffect.startOrRestart(Params);
+			}
+		}
+	],
+
 	1055: [
 		{
 			//EF_NPC_CHILL
@@ -17060,6 +17362,28 @@ export default {
 		}
 	],
 
+	1115: [
+		{
+			//EF_SU_CN_METEOR
+			type: 'FUNC',
+			attachedEntity: false,
+			func: function (Params) {
+				CloudWeatherEffect.startOrRestart(Params);
+			}
+		}
+	],
+
+	1145: [
+		{
+			//EF_RL_HAMMER_OF_GOD
+			type: 'FUNC',
+			attachedEntity: false,
+			func: function (Params) {
+				CloudWeatherEffect.startOrRestart(Params);
+			}
+		}
+	],
+
 	1186: [
 		{
 			type: 'STR',
@@ -17108,6 +17432,34 @@ export default {
 		}
 	],
 
+	1226: [
+		{
+			// EF_LEVEL185 - Level 185/200 primary aura (red-pink bubble rings + shocks)
+			type: 'FUNC',
+			attachedEntity: true,
+			func: function (Params) {
+				if (!Params.Init.ownerEntity) {
+					return;
+				}
+				this.add(new LevelAuraEffect(Params.Init.ownerEntity.position, Params.Inst.startTick, 1226), Params);
+			}
+		}
+	],
+
+	1227: [
+		{
+			// EF_LEVEL185_SUB - Level 185/200 secondary aura (red-pink pulse flares)
+			type: 'FUNC',
+			attachedEntity: true,
+			func: function (Params) {
+				if (!Params.Init.ownerEntity) {
+					return;
+				}
+				this.add(new LevelAuraSubEffect(Params.Init.ownerEntity.position, Params.Inst.startTick, 1227), Params);
+			}
+		}
+	],
+
 	1240: [
 		{
 			//EF_DIGITAL_SPACE - Hat effect example (SPR)
@@ -17117,6 +17469,122 @@ export default {
 			attachedEntity: true,
 			repeat: true,
 			renderBeforeEntities: true
+		}
+	],
+
+	// Jack Frost Nova cast, with 1449: the client plays new_jackfrost_cast.str for the cast time
+	1446: [
+		{
+			type: 'STR',
+			file: 'new_jackfrost/new_jackfrost_cast/new_jackfrost_cast',
+			texturePath: 'new_jackfrost/new_jackfrost_cast/',
+			min: 'new_jackfrost/new_jackfrost_cast/min_new_jackfrost_cast',
+			castLoop: true,
+			attachedEntity: true
+		}
+	],
+
+	1449: [
+		{
+			// Jack Frost Nova cast: the client's tinted cast circle in new_jackfrost/ring_ice.tga,
+			// mode 2 (bluish, normal blending), for the cast time (CastCircleSim.js).
+			type: 'FUNC',
+			attachedEntity: true,
+			castLoop: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CastCircle(
+						Params.Init.ownerEntity.position,
+						Params.Inst.startTick,
+						Params.Init.duration,
+						'new_jackfrost/ring_ice.tga',
+						2
+					),
+					Params
+				);
+			}
+		}
+	],
+
+	1556: [
+		{
+			// Soul of Heaven and Earth cast: the cast-aura ring in ring_blue.tga, arguments
+			// 20 and 21 (two blues, additive) (CastRingSim.js).
+			type: 'FUNC',
+			attachedEntity: true,
+			castLoop: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CastRing(
+						Params.Init.ownerEntity.position,
+						Params.Inst.startTick,
+						Params.Init.duration,
+						'ring_blue.tga',
+						[20, 21]
+					),
+					Params
+				);
+			}
+		}
+	],
+
+	1565: [
+		{
+			// Circle of Directions and Elementals cast: the cast-aura ring in ring_yellow.tga,
+			// argument 23 (light blue, additive) (CastRingSim.js).
+			type: 'FUNC',
+			attachedEntity: true,
+			castLoop: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CastRing(
+						Params.Init.ownerEntity.position,
+						Params.Inst.startTick,
+						Params.Init.duration,
+						'ring_yellow.tga',
+						[23, 23]
+					),
+					Params
+				);
+			}
+		}
+	],
+
+	1709: [
+		{
+			// Hell's Drive cast aura: the client's untinted cast circle in
+			// new_earthdrive/ring_brown.tga, white, for the cast time (CastCircleSim.js).
+			type: 'FUNC',
+			attachedEntity: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CastCircle(
+						Params.Init.ownerEntity.position,
+						Params.Inst.startTick,
+						Params.Init.duration,
+						'new_earthdrive/ring_brown.tga'
+					),
+					Params
+				);
+			}
+		}
+	],
+
+	// Shinkirou cast, with 2373: the client plays mystery_illusion_cast_bottom.str for the cast time
+	1774: [
+		{
+			type: 'STR',
+			file: 'mystery_illusion/mystery_illusion_cast_bottom/mystery_illusion_cast_bottom',
+			texturePath: 'mystery_illusion/mystery_illusion_cast_bottom/',
+			min: 'mystery_illusion/mystery_illusion_cast_bottom/min_mystery_illusion_cast_bottom',
+			wav: 'effect/ef_beginspell',
+			renderBeforeEntities: true,
+			castLoop: true,
+			attachedEntity: true
 		}
 	],
 
@@ -17259,6 +17727,178 @@ export default {
 			type: 'STR',
 			file: 'ui_enchant/ui_fail/ui_reset_fail',
 			texturePath: 'ui_enchant/ui_fail/'
+		}
+	],
+
+	1938: [
+		{
+			// Spark Blaster / Triple Laser cast: the cast-aura ring in
+			// new_battle_w/abr_battle_warior.tga, argument 0 (white, additive) (CastRingSim.js).
+			type: 'FUNC',
+			attachedEntity: true,
+			castLoop: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CastRing(
+						Params.Init.ownerEntity.position,
+						Params.Inst.startTick,
+						Params.Init.duration,
+						'new_battle_w/abr_battle_warior.tga',
+						[0, 0]
+					),
+					Params
+				);
+			}
+		}
+	],
+
+	// Mayhemic Thorns cast: the client plays acidified_zone_ground_cast.str (2228) and its
+	// floor layer (2229) for the cast time
+	2228: [
+		{
+			type: 'STR',
+			file: 'acidified_zone_ground/acidified_zone_ground_cast/acidified_zone_ground_cast',
+			texturePath: 'acidified_zone_ground/acidified_zone_ground_cast/',
+			min: 'acidified_zone_ground/acidified_zone_ground_cast/min_acidified_zone_ground_cast',
+			wav: 'effect/ef_beginspell',
+			castLoop: true,
+			attachedEntity: true
+		}
+	],
+
+	2229: [
+		{
+			type: 'STR',
+			file: 'acidified_zone_ground/acidified_zone_ground_cast_bottom/acidified_zone_ground_cast_bottom',
+			texturePath: 'acidified_zone_ground/acidified_zone_ground_cast_bottom/',
+			min: 'acidified_zone_ground/acidified_zone_ground_cast_bottom/min_acidified_zone_ground_cast_bottom',
+			renderBeforeEntities: true,
+			castLoop: true,
+			attachedEntity: true
+		}
+	],
+
+	2275: [
+		{
+			// EF_LEVEL4TH - 4th job / Homunculus max-level primary aura (gold bubble rings + shocks)
+			type: 'FUNC',
+			attachedEntity: true,
+			func: function (Params) {
+				if (!Params.Init.ownerEntity) {
+					return;
+				}
+				this.add(new LevelAuraEffect(Params.Init.ownerEntity.position, Params.Inst.startTick, 2275), Params);
+			}
+		}
+	],
+
+	2276: [
+		{
+			// EF_LEVEL4TH_SUB - 4th job / Homunculus max-level secondary aura (gold pulse flares)
+			type: 'FUNC',
+			attachedEntity: true,
+			func: function (Params) {
+				if (!Params.Init.ownerEntity) {
+					return;
+				}
+				this.add(new LevelAuraSubEffect(Params.Init.ownerEntity.position, Params.Inst.startTick, 2276), Params);
+			}
+		}
+	],
+
+	2367: [
+		{
+			// Night Watch, Soul Ascetic and Spirit Handler cast aura: the client's cast-aura ring in
+			// ring_yellow.tga, argument 0 (white, additive), twice (CastRingSim.js).
+			type: 'FUNC',
+			attachedEntity: true,
+			castLoop: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CastRing(
+						Params.Init.ownerEntity.position,
+						Params.Inst.startTick,
+						Params.Init.duration,
+						'ring_yellow.tga',
+						[0, 0]
+					),
+					Params
+				);
+			}
+		}
+	],
+
+	2368: [
+		{
+			// Talisman of Black Tortoise cast: the official client's bubble cone in black (variant 11, CastConeSim.js).
+			type: 'FUNC',
+			attachedEntity: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CastCone(Params.Init.ownerEntity.position, Params.Inst.startTick, Params.Init.duration, {
+						variant: 11
+					}),
+					Params
+				);
+			}
+		}
+	],
+
+	2369: [
+		{
+			// Breaking Limit, Rule Break and Talisman of Four Bearing God cast: the colour-cycling
+			// ring (client primitive 139) in ring_white.tga, argument 0, twice: blue, red, green and
+			// pale yellow, 25 ticks each (CastRingSim.js).
+			type: 'FUNC',
+			attachedEntity: true,
+			castLoop: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CastRing(
+						Params.Init.ownerEntity.position,
+						Params.Inst.startTick,
+						Params.Init.duration,
+						'ring_white.tga',
+						[0, 0],
+						true
+					),
+					Params
+				);
+			}
+		}
+	],
+
+	2373: [
+		{
+			type: 'FUNC',
+			attachedEntity: true,
+			castLoop: true,
+			func: function (Params) {
+				this.add(
+					new CastFunnel(
+						Params.Init.ownerEntity.position,
+						Params.Inst.startTick,
+						Params.Init.duration / 16,
+						'ring_black.tga'
+					),
+					Params
+				);
+			}
+		},
+		{
+			type: 'FUNC',
+			attachedEntity: true,
+			castLoop: true,
+			func: function (Params) {
+				this.add(
+					new CasterMarks(Params.Init.ownerEntity, Params.Inst.startTick, Params.Init.duration / 16, 2373),
+					Params
+				);
+			}
 		}
 	],
 
@@ -18374,23 +19014,27 @@ export default {
 		}
 	],
 
-	// Cross Rain (IG_CROSS_RAIN), from the client's own effect folders.
-	ef_ig_cross_rain: [
+	// Cross Rain's unit (official effect 2462): every 9 - level / 3 ticks a
+	// spear of rain lands at a random point of a square around the unit, 3 cells
+	// wide at levels 1-3, 5 at 4-6, 7 at 7-9, 9 at 10.
+	ef_ig_cross_rain_field: [
+		{
+			type: 'AREA_SPAWN',
+			spawnEffectId: 'ef_ig_cross_rain_drop',
+			interval: 150,
+			intervalByLevel: [150, 150, 400 / 3, 400 / 3, 400 / 3, 350 / 3, 350 / 3, 350 / 3, 100, 100],
+			areaByLevel: [3, 3, 3, 5, 5, 5, 7, 7, 7, 9]
+		}
+	],
+
+	// One drop of Cross Rain's unit (no sound)
+	ef_ig_cross_rain_drop: [
 		{
 			type: 'STR',
 			file: 'imperial_guard/ig_cross_rain/new_crossrain/new_cross_rain/new_cross_rain',
 			texturePath: 'imperial_guard/ig_cross_rain/new_crossrain/new_cross_rain/',
 			min: 'imperial_guard/ig_cross_rain/new_crossrain/new_cross_rain/min_new_cross_rain',
-			fallback: ['crossrain/cross_rain/cross_rain'],
-			wav: 'effect/ig_cross_rain'
-		},
-		{
-			type: 'STR',
-			file: 'imperial_guard/ig_cross_rain/new_crossrain/new_cross_rain_bottom/new_cross_rain_bottom',
-			texturePath: 'imperial_guard/ig_cross_rain/new_crossrain/new_cross_rain_bottom/',
-			min: 'imperial_guard/ig_cross_rain/new_crossrain/new_cross_rain_bottom/min_new_cross_rain_bottom',
-			fallback: ['crossrain/cross_rain_bottom/cross_rain_bottom'],
-			renderBeforeEntities: true
+			fallback: ['crossrain/cross_rain/cross_rain']
 		}
 	],
 
@@ -20172,20 +20816,9 @@ export default {
 	// Servant Weapon Sign (DK_SERVANT_W_SIGN), from the client's own effect folders.
 	ef_dk_servant_w_sign: [
 		{
-			type: 'STR',
-			file: 'dragon_knight/dk_servant_w_sign/servant_sign/servant_sign',
-			texturePath: 'dragon_knight/dk_servant_w_sign/servant_sign/',
-			min: 'dragon_knight/dk_servant_w_sign/servant_sign/min_servant_sign',
-			fallback: ['servant_sign/servant_sign/servant_sign'],
-			wav: 'effect/dk_servant_w_sign'
-		},
-		{
-			type: 'STR',
-			file: 'dragon_knight/dk_servant_w_sign/servant_sign_bottom/servant_sign_bottom',
-			texturePath: 'dragon_knight/dk_servant_w_sign/servant_sign_bottom/',
-			min: 'dragon_knight/dk_servant_w_sign/servant_sign_bottom/min_servant_sign_bottom',
-			fallback: ['servant_sign/servant_sign_bottom/servant_sign_bottom'],
-			renderBeforeEntities: true
+			// The sign itself loops with the Servant Sign status (StatusEffectTable.js)
+			wav: 'effect/dk_servant_w_sign',
+			attachedEntity: true
 		}
 	],
 
@@ -20322,12 +20955,9 @@ export default {
 	// Vigor (DK_VIGOR), from the client's own effect folders.
 	ef_dk_vigor: [
 		{
-			type: 'STR',
-			file: 'dragon_knight/dk_vigor/vigor_buff/vigor_buff',
-			texturePath: 'dragon_knight/dk_vigor/vigor_buff/',
-			min: 'dragon_knight/dk_vigor/vigor_buff/min_vigor_buff',
-			fallback: ['vigor/vigor_buff/vigor_buff'],
-			wav: 'effect/dk_vigor'
+			// The buff itself loops with the Vigor status (StatusEffectTable.js)
+			wav: 'effect/dk_vigor',
+			attachedEntity: true
 		}
 	],
 
@@ -21058,19 +21688,21 @@ export default {
 	ef_arrow_projectile: [
 		{
 			// effect to show the arrow projectile (normal attack or skill with arrow projectile)
+			// Official CArrowEffect: 2 cells up (y -= 10), full opacity, action 0, target re-aimed at release,
+			// 8 frames of 24 ms flight (shorter under 8 cells, ArrowFlight.js)
 			type: '3D',
 			alphaMax: 1,
 			angle: 180,
-			attachedEntity: true,
-			duration: 140,
-			fadeIn: true,
-			fadeOut: true,
+			attachedEntity: false,
+			aimAtRelease: true,
+			fixedAction: 0,
+			duration: Params => arrowFlightBetween(Params.Inst.otherPosition, Params.Inst.position),
 			absoluteSpriteName: 'data/sprite/npc/skel_archer_arrow',
 			toSrc: true,
 			rotateToTarget: true,
 			rotateWithCamera: true,
 			size: 100,
-			zOffset: 1,
+			zOffset: 2,
 			zIndex: 1
 		}
 	],
@@ -21402,28 +22034,8 @@ export default {
 		}
 	],
 
-	ef_arrow_shower_projectile: [
-		{
-			type: '3D',
-			alphaMax: 1,
-			angle: 180,
-			attachedEntity: false,
-			duration: 140,
-			duplicate: 10,
-			timeBetweenDupli: 0,
-			fadeIn: true,
-			fadeOut: true,
-			absoluteSpriteName: 'data/sprite/npc/skel_archer_arrow',
-			toSrc: true,
-			rotateToTarget: true,
-			rotateWithCamera: true,
-			size: 100,
-			zOffset: 1,
-			zIndex: 1,
-			posxEndRand: 1.5,
-			posyEndRand: 1.5
-		}
-	],
+	// Arrow Shower (AC_SHOWER): the client's arrows to the cells around a point, ArrowShowerEffects.js.
+	...arrowShowerEffects(),
 
 	// Wind Sign (WH_WIND_SIGN), from the client's own effect folders.
 	ef_wh_wind_sign: [
@@ -21788,16 +22400,16 @@ export default {
 			type: '3D',
 			alphaMax: 1,
 			angle: 180,
-			attachedEntity: true,
-			duration: 140,
-			fadeIn: true,
-			fadeOut: true,
+			attachedEntity: false,
+			aimAtRelease: true,
+			fixedAction: 0,
+			duration: Params => arrowFlightBetween(Params.Inst.otherPosition, Params.Inst.position),
 			spriteName: '../npc/parasite_bullet',
 			toSrc: true,
 			rotateToTarget: true,
 			rotateWithCamera: true,
 			size: 100,
-			zOffset: 1,
+			zOffset: 2,
 			zIndex: 1
 		}
 	],
@@ -21807,16 +22419,16 @@ export default {
 			type: '3D',
 			alphaMax: 1,
 			angle: 180,
-			attachedEntity: true,
-			duration: 140,
-			fadeIn: true,
-			fadeOut: true,
+			attachedEntity: false,
+			aimAtRelease: true,
+			fixedAction: 0,
+			duration: Params => arrowFlightBetween(Params.Inst.otherPosition, Params.Inst.position),
 			spriteName: '../npc/stone_shooter_bullet',
 			toSrc: true,
 			rotateToTarget: true,
 			rotateWithCamera: true,
 			size: 100,
-			zOffset: 1,
+			zOffset: 2,
 			zIndex: 1
 		}
 	],
@@ -21826,16 +22438,16 @@ export default {
 			type: '3D',
 			alphaMax: 1,
 			angle: 180,
-			attachedEntity: true,
-			duration: 140,
-			fadeIn: true,
-			fadeOut: true,
+			attachedEntity: false,
+			aimAtRelease: true,
+			fixedAction: 0,
+			duration: Params => arrowFlightBetween(Params.Inst.otherPosition, Params.Inst.position),
 			spriteName: '../npc/wootan_shooter_bullet',
 			toSrc: true,
 			rotateToTarget: true,
 			rotateWithCamera: true,
 			size: 100,
-			zOffset: 1,
+			zOffset: 2,
 			zIndex: 1
 		}
 	],
@@ -21845,16 +22457,16 @@ export default {
 			type: '3D',
 			alphaMax: 1,
 			angle: 180,
-			attachedEntity: true,
-			duration: 140,
-			fadeIn: true,
-			fadeOut: true,
+			attachedEntity: false,
+			aimAtRelease: true,
+			fixedAction: 0,
+			duration: Params => arrowFlightBetween(Params.Inst.otherPosition, Params.Inst.position),
 			spriteName: '../npc/peach_tree_bullet',
 			toSrc: true,
 			rotateToTarget: true,
 			rotateWithCamera: true,
 			size: 100,
-			zOffset: 1,
+			zOffset: 2,
 			zIndex: 1
 		}
 	],
@@ -21864,16 +22476,16 @@ export default {
 			type: '3D',
 			alphaMax: 1,
 			angle: 180,
-			attachedEntity: true,
-			duration: 140,
-			fadeIn: true,
-			fadeOut: true,
+			attachedEntity: false,
+			aimAtRelease: true,
+			fixedAction: 0,
+			duration: Params => arrowFlightBetween(Params.Inst.otherPosition, Params.Inst.position),
 			spriteName: '../npc/ginseng_bullet',
 			toSrc: true,
 			rotateToTarget: true,
 			rotateWithCamera: true,
 			size: 100,
-			zOffset: 1,
+			zOffset: 2,
 			zIndex: 1
 		}
 	],
@@ -21883,16 +22495,16 @@ export default {
 			type: '3D',
 			alphaMax: 1,
 			angle: 180,
-			attachedEntity: true,
-			duration: 140,
-			fadeIn: true,
-			fadeOut: true,
+			attachedEntity: false,
+			aimAtRelease: true,
+			fixedAction: 0,
+			duration: Params => arrowFlightBetween(Params.Inst.otherPosition, Params.Inst.position),
 			spriteName: '../npc/canon_bullet',
 			toSrc: true,
 			rotateToTarget: true,
 			rotateWithCamera: true,
 			size: 100,
-			zOffset: 1,
+			zOffset: 2,
 			zIndex: 1
 		}
 	],
@@ -21902,16 +22514,16 @@ export default {
 			type: '3D',
 			alphaMax: 1,
 			angle: 180,
-			attachedEntity: true,
-			duration: 140,
-			fadeIn: true,
-			fadeOut: true,
+			attachedEntity: false,
+			aimAtRelease: true,
+			fixedAction: 0,
+			duration: Params => arrowFlightBetween(Params.Inst.otherPosition, Params.Inst.position),
 			spriteName: '../npc/canon_bullet_1',
 			toSrc: true,
 			rotateToTarget: true,
 			rotateWithCamera: true,
 			size: 100,
-			zOffset: 1,
+			zOffset: 2,
 			zIndex: 1
 		}
 	],
@@ -21921,16 +22533,16 @@ export default {
 			type: '3D',
 			alphaMax: 1,
 			angle: 180,
-			attachedEntity: true,
-			duration: 140,
-			fadeIn: true,
-			fadeOut: true,
+			attachedEntity: false,
+			aimAtRelease: true,
+			fixedAction: 0,
+			duration: Params => arrowFlightBetween(Params.Inst.otherPosition, Params.Inst.position),
 			spriteName: '../npc/canon_bullet_2',
 			toSrc: true,
 			rotateToTarget: true,
 			rotateWithCamera: true,
 			size: 100,
-			zOffset: 1,
+			zOffset: 2,
 			zIndex: 1
 		}
 	],
@@ -21940,16 +22552,16 @@ export default {
 			type: '3D',
 			alphaMax: 1,
 			angle: 180,
-			attachedEntity: true,
-			duration: 140,
-			fadeIn: true,
-			fadeOut: true,
+			attachedEntity: false,
+			aimAtRelease: true,
+			fixedAction: 0,
+			duration: Params => arrowFlightBetween(Params.Inst.otherPosition, Params.Inst.position),
 			spriteName: '../npc/canon_bullet_3',
 			toSrc: true,
 			rotateToTarget: true,
 			rotateWithCamera: true,
 			size: 100,
-			zOffset: 1,
+			zOffset: 2,
 			zIndex: 1
 		}
 	],
@@ -21959,16 +22571,16 @@ export default {
 			type: '3D',
 			alphaMax: 1,
 			angle: 180,
-			attachedEntity: true,
-			duration: 140,
-			fadeIn: true,
-			fadeOut: true,
+			attachedEntity: false,
+			aimAtRelease: true,
+			fixedAction: 0,
+			duration: Params => arrowFlightBetween(Params.Inst.otherPosition, Params.Inst.position),
 			spriteName: '../npc/lady_tanee_bullet',
 			toSrc: true,
 			rotateToTarget: true,
 			rotateWithCamera: true,
 			size: 100,
-			zOffset: 1,
+			zOffset: 2,
 			zIndex: 1
 		}
 	],
@@ -21978,16 +22590,16 @@ export default {
 			type: '3D',
 			alphaMax: 1,
 			angle: 180,
-			attachedEntity: true,
-			duration: 140,
-			fadeIn: true,
-			fadeOut: true,
+			attachedEntity: false,
+			aimAtRelease: true,
+			fixedAction: 0,
+			duration: Params => arrowFlightBetween(Params.Inst.otherPosition, Params.Inst.position),
 			spriteName: '../npc/ragged_zombie_bullet',
 			toSrc: true,
 			rotateToTarget: true,
 			rotateWithCamera: true,
 			size: 100,
-			zOffset: 1,
+			zOffset: 2,
 			zIndex: 1
 		}
 	],
@@ -22214,18 +22826,32 @@ export default {
 	],
 
 	// Mission Bombard (NW_MISSION_BOMBARD), from the client's own effect folders.
-	ef_nw_mission_bombard: [
+	ef_nw_mission_bombard_hit: [
 		{
 			type: 'STR',
-			file: 'night_watch/nw_mission_bombard/mission_bombard/mission_bombard',
+			file: 'night_watch/nw_mission_bombard/mission_bombard/mission_bombard_hit',
 			texturePath: 'night_watch/nw_mission_bombard/mission_bombard/',
-			min: 'night_watch/nw_mission_bombard/mission_bombard/min_mission_bombard',
-			wav: 'effect/night_watch/nw_mission_bombard'
+			min: 'night_watch/nw_mission_bombard/mission_bombard/min_mission_bombard_hit'
 		}
 	],
 
-	// Mission Bombard (NW_MISSION_BOMBARD), from the client's own effect folders.
-	ef_nw_mission_bombard_hit: [
+	// Mission Bombard's unit (official effect 2354): while the unit stands,
+	// every 15 ticks (250 ms) three blasts land at random points of a 9x9
+	// square around it, each drawn at a random size from 0.5 to 1.
+	ef_nw_mission_bombard_field: [
+		{
+			type: 'AREA_SPAWN',
+			spawnEffectId: 'ef_nw_mission_bombard_drop',
+			interval: 250,
+			count: 3,
+			areaByLevel: [9],
+			area: 9,
+			scaleRange: [0.5, 1]
+		}
+	],
+
+	// One blast of Mission Bombard's unit (no sound)
+	ef_nw_mission_bombard_drop: [
 		{
 			type: 'STR',
 			file: 'night_watch/nw_mission_bombard/mission_bombard/mission_bombard_hit',
@@ -22267,9 +22893,14 @@ export default {
 	ef_nw_wild_shot_cast: [
 		{
 			type: 'STR',
+			castLoop: true,
+			attachedEntity: true,
 			file: 'night_watch/nw_wild_shot/wild_shot_cast/wild_shot_cast',
 			texturePath: 'night_watch/nw_wild_shot/wild_shot_cast/',
-			min: 'night_watch/nw_wild_shot/wild_shot_cast/min_wild_shot_cast'
+			min: 'night_watch/nw_wild_shot/wild_shot_cast/min_wild_shot_cast',
+			wav: 'effect/ef_beginspell',
+			renderBeforeEntities: true,
+			yOffset: 11
 		}
 	],
 
@@ -22299,10 +22930,15 @@ export default {
 	ef_nw_midnight_fallen_cast: [
 		{
 			type: 'STR',
+			castLoop: true,
+			attachedEntity: true,
 			file: 'night_watch/nw_midnight_fallen/midnight_fallen_cast_bottom/midnight_fallen_cast_bottom',
 			texturePath: 'night_watch/nw_midnight_fallen/midnight_fallen_cast_bottom/',
 			min: 'night_watch/nw_midnight_fallen/midnight_fallen_cast_bottom/min_midnight_fallen_cast_bottom',
-			renderBeforeEntities: true
+			wav: 'effect/ef_beginspell',
+			renderBeforeEntities: true,
+			xOffset: 1,
+			yOffset: 11
 		}
 	],
 
@@ -22362,6 +22998,18 @@ export default {
 		}
 	],
 
+	earthstrain_quake: [
+		{
+			// UNT_EARTHSTRAIN: CSkill::OnProcess (MsgEffect.cpp) sends MM_QUAKE, CAMERA_SHAKE_DEFAULT, every frame
+			// the unit stands: the screen shakes until 650 ms after it goes
+			type: 'FUNC',
+			attachedEntity: false,
+			repeat: false,
+			func: function (Params) {
+				this.add(new SkillUnitQuake(Params.Inst.startTick), Params);
+			}
+		}
+	],
 	quake: [
 		{
 			type: 'FUNC',
@@ -22428,6 +23076,8 @@ export default {
 	ef_trap_01: [
 		{
 			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
 			file: '\xbf\xdc\xba\xce\xbc\xd2\xc7\xb0\x5c\xc6\xae\xb7\xa601',
 			attachedEntity: true
 		}
@@ -22436,6 +23086,8 @@ export default {
 	ef_trap_02: [
 		{
 			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
 			file: '\xbf\xdc\xba\xce\xbc\xd2\xc7\xb0\x5c\xc6\xae\xb7\xa602',
 			attachedEntity: true
 		}
@@ -22444,6 +23096,8 @@ export default {
 	ef_trap_03: [
 		{
 			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
 			file: '\xbf\xdc\xba\xce\xbc\xd2\xc7\xb0\x5c\xc6\xae\xb7\xa603',
 			attachedEntity: true
 		}
@@ -22452,6 +23106,8 @@ export default {
 	ef_trap_03_2: [
 		{
 			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
 			file: '\xbf\xdc\xba\xce\xbc\xd2\xc7\xb0\x5c\xc6\xae\xb7\xa603_2',
 			attachedEntity: true
 		}
@@ -22460,6 +23116,8 @@ export default {
 	ef_trap_03_3: [
 		{
 			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
 			file: '\xbf\xdc\xba\xce\xbc\xd2\xc7\xb0\x5c\xc6\xae\xb7\xa603_3',
 			attachedEntity: true
 		}
@@ -22468,6 +23126,8 @@ export default {
 	ef_trap_03_4: [
 		{
 			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
 			file: '\xbf\xdc\xba\xce\xbc\xd2\xc7\xb0\x5c\xc6\xae\xb7\xa603_4',
 			attachedEntity: true
 		}
@@ -22476,6 +23136,8 @@ export default {
 	ef_trap_03_5: [
 		{
 			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
 			file: '\xbf\xdc\xba\xce\xbc\xd2\xc7\xb0\x5c\xc6\xae\xb7\xa603_5',
 			attachedEntity: true
 		}
@@ -22484,6 +23146,8 @@ export default {
 	ef_trap_03_6: [
 		{
 			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
 			file: '\xbf\xdc\xba\xce\xbc\xd2\xc7\xb0\x5c\xc6\xae\xb7\xa603_6',
 			attachedEntity: true
 		}
@@ -22492,6 +23156,8 @@ export default {
 	ef_trap_04: [
 		{
 			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
 			file: '\xbf\xdc\xba\xce\xbc\xd2\xc7\xb0\x5c\xc6\xae\xb7\xa604',
 			attachedEntity: true
 		}
@@ -22500,7 +23166,53 @@ export default {
 	ef_trap_05: [
 		{
 			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
 			file: '\xbf\xdc\xba\xce\xbc\xd2\xc7\xb0\x5c\xc6\xae\xb7\xa605',
+			attachedEntity: true
+		}
+	],
+
+	// CSkill::GetModelName (Skill.cpp): the Windhawk trap's model on its cell
+	ef_trap_4_deepblind: [
+		{
+			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
+			file: 'effect\\deepblindtrap\\deep_trap.rsm2',
+			attachedEntity: true
+		}
+	],
+
+	// CSkill::GetModelName (Skill.cpp): the Windhawk trap's model on its cell
+	ef_trap_4_solid: [
+		{
+			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
+			file: 'effect\\solidtrap\\sol_trap.rsm2',
+			attachedEntity: true
+		}
+	],
+
+	// CSkill::GetModelName (Skill.cpp): the Windhawk trap's model on its cell
+	ef_trap_4_swift: [
+		{
+			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
+			file: 'effect\\swifttrap\\swi_trap.rsm2',
+			attachedEntity: true
+		}
+	],
+
+	// CSkill::GetModelName (Skill.cpp): the Windhawk trap's model on its cell
+	ef_trap_4_flame: [
+		{
+			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
+			file: 'effect\\flametrap\\fla_trap.rsm2',
 			attachedEntity: true
 		}
 	],
@@ -22508,6 +23220,8 @@ export default {
 	ef_trap_3_thorn: [
 		{
 			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
 			file: 'event/3\xc2\xf7\xc6\xae\xb7\xa6_\xb0\xa1\xbd\xc301',
 			attachedEntity: true
 		}
@@ -22516,6 +23230,8 @@ export default {
 	ef_trap_3_cobalt: [
 		{
 			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
 			file: 'event/3\xc2\xf7\xc6\xae\xb7\xa6_\xba\xaf\xbc\xf601',
 			attachedEntity: true
 		}
@@ -22524,6 +23240,8 @@ export default {
 	ef_trap_3_maze: [
 		{
 			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
 			file: 'event/3\xc2\xf7\xc6\xae\xb7\xa6_\xba\xaf\xc1\xf601',
 			attachedEntity: true
 		}
@@ -22532,6 +23250,8 @@ export default {
 	ef_trap_3_verdure: [
 		{
 			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
 			file: 'event/3\xc2\xf7\xc6\xae\xb7\xa6_\xba\xaf\xc7\xb301',
 			attachedEntity: true
 		}
@@ -22540,6 +23260,8 @@ export default {
 	ef_trap_3_magenta: [
 		{
 			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
 			file: 'event/3\xc2\xf7\xc6\xae\xb7\xa6_\xba\xaf\xc8\xad01',
 			attachedEntity: true
 		}
@@ -22548,6 +23270,8 @@ export default {
 	ef_trap_3_ice: [
 		{
 			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
 			file: 'event/3\xc2\xf7\xc6\xae\xb7\xa6_\xbc\xf601',
 			attachedEntity: true
 		}
@@ -22556,6 +23280,8 @@ export default {
 	ef_trap_3_cluster: [
 		{
 			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
 			file: 'event/3\xc2\xf7\xc6\xae\xb7\xa6_\xc1\xf601',
 			attachedEntity: true
 		}
@@ -22564,6 +23290,8 @@ export default {
 	ef_trap_3_shock: [
 		{
 			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
 			file: 'event/3\xc2\xf7\xc6\xae\xb7\xa6_\xc7\xb301',
 			attachedEntity: true
 		}
@@ -22572,6 +23300,8 @@ export default {
 	ef_trap_3_fire: [
 		{
 			type: 'RSM',
+			scale: 0.2,
+			modelFrame: 3,
 			file: 'event/3\xc2\xf7\xc6\xae\xb7\xa6_\xc8\xad01',
 			attachedEntity: true
 		}
@@ -22872,6 +23602,19 @@ export default {
 			file: 'new_counter_slash/new_counter_slash_bottom/new_counter_slash_bottom',
 			texturePath: 'new_counter_slash/new_counter_slash_bottom/',
 			renderBeforeEntities: true
+		}
+	],
+
+	// AM_MAKE_SMOKE_FFECT (MAKETYPE_SMOKE_EFFECT, MET_ICEBREAKEFFECT): the smoke puff of hiding, unhiding,
+	// Chase Walk and a monster's teleport. 이팩트\smoke action 0, played once where the actor stands
+	// (not following it, still drawn when the actor hides) at elapsed frames * 1.2: 20 ms a frame.
+	msg_smoke: [
+		{
+			type: 'SPR',
+			file: 'smoke',
+			frame: 0,
+			delayFrame: 20,
+			attachedEntity: false
 		}
 	],
 
@@ -23982,11 +24725,13 @@ export default {
 	],
 
 	// Help Angel (NV_HELPANGEL), from the client's own effect folders.
+	// The client plays effect\priest_sanctuary.wav, then effects 1367 and 1368 (the floor ring).
 	ef_nv_helpangel: [
 		{
 			type: 'STR',
 			file: 'help_angel/help_angel/help_angel',
-			texturePath: 'help_angel/help_angel/'
+			texturePath: 'help_angel/help_angel/',
+			wav: 'effect/priest_sanctuary'
 		},
 		{
 			type: 'STR',
@@ -25108,12 +25853,153 @@ export default {
 		}
 	],
 
-	// The level auras past 99 and the coloured auras: LevelAuraEffects.js.
-	...LevelAuraEffects,
+	ef_cast_circle_red: [
+		{
+			// Effect 55: tinted circle, ring_yellow.tga, mode 1 (reddish, additive)
+			type: 'FUNC',
+			attachedEntity: true,
+			castLoop: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CastCircle(
+						Params.Init.ownerEntity.position,
+						Params.Inst.startTick,
+						Params.Init.duration,
+						'ring_yellow.tga',
+						1
+					),
+					Params
+				);
+			}
+		}
+	],
 
-	// The costume hat effects drawn as a sprite: CostumeSpriteEffects.js.
-	...CostumeSpriteEffects,
+	ef_cast_circle_violet: [
+		{
+			// Effect 59: untinted circle, magic_violet.tga
+			type: 'FUNC',
+			attachedEntity: true,
+			castLoop: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CastCircle(
+						Params.Init.ownerEntity.position,
+						Params.Inst.startTick,
+						Params.Init.duration,
+						'magic_violet.tga'
+					),
+					Params
+				);
+			}
+		}
+	],
 
-	// The effects that change how their owner's body is drawn: BodyEffects.js.
-	...BodyEffects
+	ef_cast_circle_blue: [
+		{
+			// Effect 54: tinted circle, ring_blue.tga, mode 2 (bluish, normal blending)
+			type: 'FUNC',
+			attachedEntity: true,
+			castLoop: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CastCircle(
+						Params.Init.ownerEntity.position,
+						Params.Inst.startTick,
+						Params.Init.duration,
+						'ring_blue.tga',
+						2
+					),
+					Params
+				);
+			}
+		}
+	],
+
+	ground_scope: [
+		{
+			// CGroundScope (LaunchSkillCastEffect): the rotating magic_target.tga on a ground skill's target cell
+			// for the cast time. The client makes it itself, not through an effect id: its EF_GROUNDSAMPLE (513)
+			// is a blue sample decal with no end, which RagEffect plays for 513.
+			type: 'FUNC',
+			attachedEntity: false,
+			func: function (Params) {
+				this.add(
+					new MagicTarget(
+						Params.Init.skillId,
+						Params.Init.position[0],
+						Params.Init.position[1],
+						Params.Inst.endTick,
+						Params.Init.otherEntity,
+						Params.Inst.startTick
+					),
+					Params
+				);
+			}
+		}
+	],
+
+	ef_cast_circle_yellow: [
+		{
+			// Effect 57: tinted circle, ring_yellow.tga, mode 0 (white, normal blending)
+			type: 'FUNC',
+			attachedEntity: true,
+			castLoop: true,
+			wav: 'effect/ef_beginspell',
+			func: function (Params) {
+				this.add(
+					new CastCircle(
+						Params.Init.ownerEntity.position,
+						Params.Inst.startTick,
+						Params.Init.duration,
+						'ring_yellow.tga',
+						0
+					),
+					Params
+				);
+			}
+		}
+	]
 };
+
+/**
+ * The client's own effect code plays every id proven 1:1 against it: the converted CRagEffect /
+ * CEffectPrim ids whose replay drew what the client draws (RagEffectIds.js drawsVerified) and the CEffect
+ * family's ids ported from it (ClientEffect.js). A row written above for such an id stays on it as its
+ * fallback (row.fallback). The converted ids that matched the client drawing nothing (MATCHED_SILENT_IDS:
+ * they wait for a target, a unit or a map record) play only where no row is written above; the rows
+ * written above play for every other id.
+ *
+ * The bard and dancer songs (277..294, EF_BOTTOM_DISSONANCE..EF_BOTTOM_SERVICEFORYOU) stay roBrowser's: the
+ * song units' '<id>_ground' rows draw them with SongEffect (Songs.js), the id itself plays its sound. The
+ * current client draws no song unit; roBrowser draws them unless config songEffects is 'new' (SongEffectMode.js).
+ *
+ * Testing only: the config ragEffects: 'all' (or 'override') plays every converted id the same way, proven
+ * or not.
+ *
+ * @param {number} id
+ * @param {string} type RAG or CEFFECT
+ */
+function playClientEffect(id, type) {
+	const rows = EffectTable[id];
+	EffectTable[id] = [rows ? { type, attachedEntity: true, fallback: rows } : { type, attachedEntity: true }];
+}
+const SONG_IDS = new Set(Array.from({ length: 294 - 277 + 1 }, (_, i) => 277 + i));
+const ALL_CONVERTED = ['all', 'override'].includes(Configs.get('ragEffects'));
+for (const id of ragEffectIds(ALL_CONVERTED)) {
+	if (SONG_IDS.has(id)) {
+		continue;
+	}
+	if (ALL_CONVERTED || !(id in EffectTable)) {
+		playClientEffect(id, 'RAG');
+	}
+}
+for (const id of CLIENT_EFFECT_IDS) {
+	if (ALL_CONVERTED || !(id in EffectTable)) {
+		playClientEffect(id, 'CEFFECT');
+	}
+}
+
+export default EffectTable;

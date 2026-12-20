@@ -38,6 +38,9 @@ import GraphicsSettings from 'Preferences/Graphics.js';
 import Inventory from 'UI/Components/Inventory/Inventory.js';
 import Entity from 'Renderer/Entity/Entity.js';
 import { sanitizeHtml, truncateHtml } from 'Utils/HtmlHelper.js';
+import EquipmentPropertiesManager from 'DB/EquipmentProperties/EquipmentPropertiesManager.js';
+import EquipmentProperties from 'UI/Components/EquipmentProperties/EquipmentProperties.js';
+import { attachButtonTooltip } from 'UI/GUI/ButtonTooltip.js';
 
 function getFirstChildWithTagName(element, tagName) {
 	for (let i = 0; i < element.childNodes.length; i++) {
@@ -298,6 +301,12 @@ export function createEquipment({
 			const switchEquipBtn = root.querySelector('.switch_equip');
 			if (switchEquipBtn) switchEquipBtn.addEventListener('click', onSwtichEquip);
 		}
+		// ID_EQUIPMENT_PROPERTIES (the latest equipment window only)
+		const propertiesBtn = root.querySelector('.equipment_properties');
+		if (propertiesBtn) {
+			propertiesBtn.addEventListener('click', onEquipmentProperties);
+			attachButtonTooltip(propertiesBtn, () => DB.getMessage(4029, 'Equipment Attributes'));
+		}
 
 		if (titles) {
 			const titleList = root.querySelector('#title_list');
@@ -384,6 +393,32 @@ export function createEquipment({
 		}
 	};
 
+	/**
+	 * The ability button toggles the equipment attributes window; a client
+	 * without its Lua files loses the button
+	 */
+	function onEquipmentProperties() {
+		const button = this;
+		EquipmentProperties.toggle();
+		EquipmentPropertiesManager.load().then(ok => {
+			if (!ok) {
+				button.style.display = 'none';
+			}
+		});
+	}
+
+	/**
+	 * The ability button is off on the title and damage font tabs, and for a
+	 * client without the property files (back after a server switch)
+	 */
+	function updatePropertiesButton() {
+		const propertiesBtn = Component.getRoot().querySelector('.equipment_properties');
+		if (propertiesBtn) {
+			const tabOk = currentTabId === 'general' || currentTabId === 'costume';
+			propertiesBtn.style.display = tabOk && EquipmentPropertiesManager.isAvailable() ? '' : 'none';
+		}
+	}
+
 	function showTab() {
 		const selectedId = getHash(this.getAttribute('href'));
 		const root = Component.getRoot();
@@ -407,6 +442,8 @@ export function createEquipment({
 
 		currentTabId = selectedId;
 
+		updatePropertiesButton();
+
 		if (switchEquip) {
 			if (SwitchEquip.ui) {
 				SwitchEquip.showSwapTab(currentTabId);
@@ -417,14 +454,13 @@ export function createEquipment({
 				if (SwitchEquip.ui) {
 					const switchHost = SwitchEquip._host || SwitchEquip.ui;
 					switchUIopen = switchHost.style ? switchHost.style.display !== 'none' : false;
-					if (switchHost.style) switchHost.style.display = 'none';
+					SwitchEquip.setVisible(false);
 				}
 				const switchBtn = root.querySelector('.switch_equip');
 				if (switchBtn) switchBtn.style.display = 'none';
 			} else {
 				if (SwitchEquip.ui && switchUIopen) {
-					const switchHost = SwitchEquip._host || SwitchEquip.ui;
-					if (switchHost.style) switchHost.style.display = '';
+					SwitchEquip.setVisible(true);
 				}
 				const switchBtn = root.querySelector('.switch_equip');
 				if (switchBtn) switchBtn.style.display = '';
@@ -518,11 +554,10 @@ export function createEquipment({
 
 		if (switchEquip) {
 			SwitchEquip.append(switchappend);
-			if (SwitchEquip.ui) {
-				const switchHost = SwitchEquip._host || SwitchEquip.ui;
-				if (switchHost.style) switchHost.style.display = 'none';
-			}
+			SwitchEquip.setVisible(false);
 		}
+
+		updatePropertiesButton();
 	};
 
 	Component.onRemove = function onRemove() {
@@ -532,8 +567,13 @@ export function createEquipment({
 		}
 
 		Renderer.stop(renderCharacter);
+		if (switchEquip && SwitchEquip.ui) {
+			SwitchEquip.setVisible(false);
+		}
 
 		_list = {};
+		// ResetEquipment
+		EquipmentPropertiesManager.clear();
 		const root = Component.getRoot();
 		root.querySelectorAll('.col1, .col3, .ammo').forEach(el => {
 			el.innerHTML = '';
@@ -602,18 +642,16 @@ export function createEquipment({
 
 	Component.equip = function equip(item, location) {
 		const it = DB.getItemInfo(item.ITID);
-		if (entityRender) {
-			item.equipped = location;
-		}
-		_list[item.index] = item;
-
-		if (!entityRender && arguments.length === 1) {
+		if (!location && arguments.length === 1) {
 			if ('WearState' in item) {
 				location = item.WearState;
 			} else if ('location' in item) {
 				location = item.location;
 			}
 		}
+		item.equipped = location;
+		_list[item.index] = item;
+		EquipmentPropertiesManager.equip(item, location);
 
 		const root = Component.getRoot();
 		const selector = getSelectorFromLocation(location);
@@ -670,6 +708,7 @@ export function createEquipment({
 		if (entityRender) {
 			item.equipped = 0;
 		}
+		EquipmentPropertiesManager.unequip(index, location);
 
 		root.querySelectorAll(selector).forEach(el => {
 			el.innerHTML = '';
@@ -683,6 +722,30 @@ export function createEquipment({
 		if (UIVersionManager.getEquipmentVersion() > 0 && _btnLevelUp) {
 			document.body.appendChild(_btnLevelUp);
 		}
+	};
+
+	Component.getEquippedItem = function getEquippedItem(index) {
+		return _list[index] || null;
+	};
+
+	/**
+	 * Everything worn, each item once
+	 *
+	 * @return {Array<object>}
+	 */
+	Component.getEquippedItems = function getEquippedItems() {
+		return Object.values(_list).filter(Boolean);
+	};
+
+	Component.getEquippedItemByLocation = function getEquippedItemByLocation(location) {
+		for (const key in _list) {
+			const item = _list[key];
+			const loc = item ? item.equipped || item.WearState || item.location || item.WearLocation || 0 : 0;
+			if (loc & location) {
+				return item;
+			}
+		}
+		return null;
 	};
 
 	Component.checkEquipLoc = function checkEquipLoc(location) {

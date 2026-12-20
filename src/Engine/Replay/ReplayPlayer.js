@@ -132,25 +132,6 @@ export default class ReplayPlayer {
 			throw new Error('No replay loaded');
 		}
 
-		// Wait for DB to be ready
-		if (!DB.isLoaded) {
-			if (!DB.startedLazyInit) {
-				DB.lazyInit();
-				DB.startedLazyInit = true;
-			}
-			this._retryCount = (this._retryCount || 0) + 1;
-			if (this._retryCount > 600) {
-				console.error('[Replay] Failed loading databases.');
-				this._retryCount = 0;
-				DB.startedLazyInit = false;
-				return;
-			}
-			setTimeout(() => this.start(), 100);
-			return;
-		}
-		this._retryCount = 0;
-		DB.startedLazyInit = false;
-
 		// Reset cursors
 		this._initialGroupIndex = 0;
 		this._initialChunkIndex = 0;
@@ -183,6 +164,10 @@ export default class ReplayPlayer {
 	stop() {
 		this.playing = false;
 		this._animate = false;
+		// the recorded destination goes with the replay
+		if (typeof Navigation?.setTargetCoordinatesText === 'function') {
+			Navigation.setTargetCoordinatesText();
+		}
 		Network.setSocketFactory(null);
 
 		if (this.socket) {
@@ -756,7 +741,7 @@ export default class ReplayPlayer {
 				BasicInfo.update('jlvl', Session.Entity.joblevel);
 				BasicInfo.update('zeny', Session.Entity.money);
 				BasicInfo.update('name', Session.Entity.display.name);
-				BasicInfo.update('job', Session.Entity.job);
+				BasicInfo.update('job', Session.Entity._job);
 				BasicInfo.update('hp', Session.Entity.life.hp, Session.Entity.life.hp_max);
 				BasicInfo.update('sp', Session.Entity.life.sp, Session.Entity.life.sp_max);
 				BasicInfo.update('weight', Session.Entity.weight, Session.Entity.max_weight);

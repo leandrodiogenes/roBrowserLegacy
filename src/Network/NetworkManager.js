@@ -551,9 +551,15 @@ function receive(buf) {
 
 			_flushLogs();
 
-			// Call controller
+			// Call controller. A throwing handler must not stop the loop: the packets after it in this
+			// chunk would wait for the next socket message (a servant weapon count's error held a
+			// skill's damage back by up to 1.4 s)
 			if (packet.callback) {
-				packet.callback(packet.instance);
+				try {
+					packet.callback(packet.instance);
+				} catch (error) {
+					console.error(`[Network] ${packet.name} handler failed:`, error);
+				}
 			}
 		} else {
 			// Grab the slot BEFORE bumping tail. If the queue is full, this slot is the
@@ -591,23 +597,35 @@ function onClose() {
 	const idx = _sockets.indexOf(this);
 
 	if (this === _socket) {
-		console.warn('[Network] Disconnect from server');
-
 		if (_socket.ping) {
 			clearInterval(_socket.ping);
 		}
 
-		if (_onDisconnect) {
-			_onDisconnect();
-		} else {
-			import('UI/UIManager.js').then(UIManager => {
-				UIManager.default.showErrorBox('Disconnected from Server.');
-			});
+		if (!this.closeExpected) {
+			console.warn('[Network] Disconnect from server');
+
+			if (_onDisconnect) {
+				_onDisconnect();
+			} else {
+				import('UI/UIManager.js').then(UIManager => {
+					UIManager.default.showErrorBox('Disconnected from Server.');
+				});
+			}
 		}
 	}
 
 	if (idx !== -1) {
 		_sockets.splice(idx, 1);
+	}
+}
+
+/**
+ * The current server has sent us to another one: its socket closing from
+ * now on is expected, not a disconnection.
+ */
+function expectClose() {
+	if (_socket) {
+		_socket.closeExpected = true;
 	}
 }
 
@@ -727,6 +745,7 @@ const Network = (function network() {
 		connect: connect,
 		hookPacket: hookPacket,
 		close: close,
+		expectClose: expectClose,
 		read: read,
 		set onDisconnect(callback) {
 			_onDisconnect = callback;

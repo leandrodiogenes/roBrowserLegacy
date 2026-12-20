@@ -17,8 +17,11 @@ import KEYS from 'Controls/KeyEventHandler.js';
 import PathFinding from 'Utils/PathFinding.js';
 import GraphicsSettings from 'Preferences/Graphics.js';
 import Altitude from 'Renderer/Map/Altitude.js';
-import Water from 'Renderer/Map/Water.js';
 import GR2ModelRenderer from 'Renderer/GR2/GR2ModelRenderer.js';
+import EntityComposer from 'Renderer/Entity/EntityComposer.js';
+import EntityOverlay from 'Renderer/Entity/EntityOverlay.js';
+import StatusState from 'DB/Status/StatusState.js';
+import PerfProbe from 'Core/PerfProbe.js';
 const _list = [];
 
 /**
@@ -33,8 +36,70 @@ function releaseGr2(entity) {
 	}
 }
 
+/** the effect engine's release (RagEffectRenderer releaseActor), set when it binds */
+let _releaseEffects = null;
+
+/**
+ * ~EffectActor at the true-removal sites: CGameActor::BeginVanish (AM_OUTOFSIGHT) only hides the actor;
+ * the client deletes it when the vanish ends (a corpse when its fade ends), and its destructor sends
+ * AM_MASTER_DEAD to the effects it launched, so the ones that loop until their master goes end then
+ * @param {Entity} entity
+ */
+function releaseEffects(entity) {
+	if (_releaseEffects && entity._effectActor) {
+		_releaseEffects(entity);
+	}
+}
+
+/**
+ * @param {function(Entity)} release
+ */
+function setEffectRelease(release) {
+	_releaseEffects = release;
+}
+
 // O(1) GID lookup map
 const _gidMap = new Map();
+
+// Stationary actor cell registry (matches CGameMode::actorPosList / IsRegisterCell)
+const _actorPosMap = new Map();
+
+function registerPos(gid, x, y) {
+	if (gid === undefined || gid === null || gid < 0) {
+		return;
+	}
+	const entry = _actorPosMap.get(gid);
+	if (entry) {
+		entry[0] = x | 0;
+		entry[1] = y | 0;
+	} else {
+		_actorPosMap.set(gid, [x | 0, y | 0]);
+	}
+}
+
+function unregisterPos(gid) {
+	_actorPosMap.delete(gid);
+}
+
+function isRegisterCell(x, y) {
+	const cx = x | 0;
+	const cy = y | 0;
+	for (const [gid, pos] of _actorPosMap.entries()) {
+		if (pos[0] === cx && pos[1] === cy) {
+			if (Session.Entity && gid === Session.Entity.GID) {
+				continue;
+			}
+			const actor = getEntity(gid);
+			if (!actor) {
+				return true;
+			}
+			if (actor.action !== actor.ACTION.DIE && !(actor._effectState & StatusState.EffectState.HIDE)) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
 
 // Sort optimization flags
 let _renderSortDirty = true;
@@ -157,6 +222,15 @@ function addEntity(entity) {
 	if (!existing) {
 		_list.push(entity);
 		_gidMap.set(entity.GID, entity);
+		if (
+			entity.action !== entity.ACTION.WALK &&
+			entity.action !== entity.ACTION.DIE &&
+			!entity.isFastMoving &&
+			(entity.position[0] !== 0 || entity.position[1] !== 0) &&
+			typeof entity.registerPos === 'function'
+		) {
+			entity.registerPos();
+		}
 		_renderSortDirty = true;
 		_pickSortDirty = true;
 		return entity;
@@ -170,13 +244,26 @@ function addEntity(entity) {
  * Clean up entities from list
  */
 function free() {
-	_list.forEach(entity => {
+	// Iterate a snapshot: Entity.clean() may call removeEntity() on companions
+	// (cart/falcon/wug), which splices _list. Entities already released that way
+	// (no longer in _list) are skipped so each is released exactly once.
+	const snapshot = _list.slice();
+	const live = new Set(snapshot);
+	for (let i = 0; i < snapshot.length; ++i) {
+		const entity = snapshot[i];
+		if (!live.has(entity) || !_list.includes(entity)) {
+			continue;
+		}
 		releaseGr2(entity);
+		releaseEffects(entity);
+		EntityComposer.remove(entity);
 		entity.clean();
-	});
+		live.delete(entity);
+	}
 
 	_list.length = 0;
 	_gidMap.clear();
+	_actorPosMap.clear();
 	_over = null;
 	_pickList.length = 0;
 	_renderSortDirty = true;
@@ -191,6 +278,7 @@ function free() {
  */
 function removeGID(gid) {
 	_gidMap.delete(gid);
+	_actorPosMap.delete(gid);
 }
 
 /**
@@ -201,9 +289,24 @@ function removeEntity(gid) {
 	const entity = _gidMap.get(gid);
 
 	if (entity) {
+		if (entity.cart) {
+			removeEntity(entity.cart.GID);
+			entity.cart = null;
+		}
+		if (entity.falcon) {
+			removeEntity(entity.falcon.GID);
+			entity.falcon = null;
+		}
+		if (entity.wug) {
+			removeEntity(entity.wug.GID);
+			entity.wug = null;
+		}
 		releaseGr2(entity);
+		releaseEffects(entity);
+		EntityComposer.remove(entity);
 		entity.clean();
 		_gidMap.delete(gid);
+		_actorPosMap.delete(gid);
 		const index = _list.indexOf(entity);
 		if (index > -1) {
 			_list.splice(index, 1);
@@ -278,8 +381,10 @@ function setFocusEntity(entity) {
  * @param {Entity} b
  */
 function sort(a, b) {
-	const aDepth = a.depth + (a.GID % 100) / 1000;
-	const bDepth = b.depth + (b.GID % 100) / 1000;
+	const aGID = typeof a.GID === 'number' ? a.GID : parseInt(a.GID, 10) || 0;
+	const bGID = typeof b.GID === 'number' ? b.GID : parseInt(b.GID, 10) || 0;
+	const aDepth = a.depth + (aGID % 100) / 1000;
+	const bDepth = b.depth + (bGID % 100) / 1000;
 
 	return bDepth - aDepth;
 }
@@ -364,11 +469,12 @@ function setCulled(entity, culled) {
 	entity.culled = culled;
 
 	const display = culled ? 'none' : '';
-	entity.life.canvas.style.display = display;
-	entity.emblem.canvas.style.display = display;
-	entity.display.canvas.style.display = display;
-	entity.dialog.canvas.style.display = display;
-	entity.cast.canvas.style.display = display;
+	if (entity.life._canvas) entity.life._canvas.style.display = display;
+	if (entity.emblem._canvas) entity.emblem._canvas.style.display = display;
+	if (entity.battleMark._canvas) entity.battleMark._canvas.style.display = display;
+	if (entity.display._canvas) entity.display._canvas.style.display = display;
+	if (entity.dialog._canvas) entity.dialog._canvas.style.display = display;
+	if (entity.cast._canvas) entity.cast._canvas.style.display = display;
 	if (entity.room.node) {
 		entity.room.node.ui[0].style.display = display;
 	}
@@ -380,9 +486,58 @@ function setCulled(entity, culled) {
  */
 function cull() {
 	const culling = getCulling();
+	let culledToProcess = null;
+	let culledCount = 0;
 
 	for (let i = 0, count = _list.length; i < count; ++i) {
-		setCulled(_list[i], isCulled(culling, _list[i]));
+		const entity = _list[i];
+		setCulled(entity, isCulled(culling, entity));
+
+		if (entity.culled) {
+			culledCount++;
+			const isPlayerCompanion =
+				entity.GID > 0 && (entity.GID === Session.homunId || entity.GID === Session.mercId);
+			const hasPendingDamage = entity.willBeDead || (entity.damageQueue && entity.damageQueue.length > 0);
+			const isHurt = entity.action === entity.ACTION.HURT;
+
+			if (isPlayerCompanion || hasPendingDamage || isHurt) {
+				if (!culledToProcess) {
+					culledToProcess = [];
+				}
+				culledToProcess.push(entity);
+			}
+		}
+	}
+
+	if (PerfProbe.enabled) {
+		PerfProbe.set(PerfProbe.COUNTER.ENTITIES_TOTAL, _list.length);
+		PerfProbe.set(PerfProbe.COUNTER.ENTITIES_CULLED, culledCount);
+		if (EntityOverlay.layer) {
+			PerfProbe.set(PerfProbe.COUNTER.DOM_OVERLAY_NODES, EntityOverlay.layer.childElementCount);
+		}
+	}
+
+	// Advance pending damage queues / deferred deaths (willBeDead), hurt recovery, and
+	// player companion movement even while sprites and overlays are culled so offscreen kills
+	// finish dying and are removed on schedule.
+	if (culledToProcess) {
+		for (let i = 0, count = culledToProcess.length; i < count; ++i) {
+			const entity = culledToProcess[i];
+			if (
+				(entity.willBeDead || (entity.damageQueue && entity.damageQueue.length > 0)) &&
+				typeof entity.processDamageMessages === 'function'
+			) {
+				entity.processDamageMessages();
+			}
+			const isPlayerCompanion =
+				entity.GID > 0 && (entity.GID === Session.homunId || entity.GID === Session.mercId);
+			if (
+				(isPlayerCompanion || entity.action === entity.ACTION.HURT) &&
+				typeof entity.walkProcess === 'function'
+			) {
+				entity.walkProcess();
+			}
+		}
 	}
 }
 
@@ -399,30 +554,54 @@ function cull() {
  */
 function render(gl, modelView, projection, fog, renderEffects) {
 	const tick = Date.now();
+	const perfOn = PerfProbe.enabled;
 
 	// Stop rendering if no units to render (should never happened...)
 	if (!_list.length) {
+		// Nothing is drawn, but the composites of the entities that just left
+		// still have to be released.
+		EntityComposer.endFrame(gl);
 		return;
 	}
 
 	// Sort only when dirty or every 3 frames to stay responsive to depth changes
 	_renderFrameCounter++;
 	if (_renderSortDirty || (GraphicsSettings.performanceMode ? _renderFrameCounter >= 6 : _renderFrameCounter >= 3)) {
+		const sortT0 = perfOn ? performance.now() : 0;
 		_list.sort(sort);
+		if (perfOn) {
+			PerfProbe.endPhase(PerfProbe.PHASE.ENT_SORT, sortT0);
+		}
 		_renderSortDirty = false;
 		_renderFrameCounter = 0;
 		_pickSortDirty = true;
 	}
 
 	// Use program
+	const bindT0 = perfOn ? performance.now() : 0;
 	SpriteRenderer.bind3DContext(gl, modelView, projection, fog);
 	SpriteRenderer.beginBatch(gl);
+	if (perfOn) {
+		PerfProbe.endPhase(PerfProbe.PHASE.ENT_BIND, bindT0);
+	}
 
 	// Rendering
 	try {
 		renderList(modelView, projection, renderEffects, tick);
 	} finally {
+		const flushT0 = perfOn ? performance.now() : 0;
 		SpriteRenderer.endBatch();
+		if (perfOn) {
+			PerfProbe.endPhase(PerfProbe.PHASE.ENT_FLUSH, flushT0);
+		}
+
+		// The batch has been drawn: the composite textures that are not used
+		// anymore can be released safely now.
+		const compEndT0 = perfOn ? performance.now() : 0;
+		EntityComposer.endFrame(gl);
+		if (perfOn) {
+			PerfProbe.endPhase(PerfProbe.PHASE.ENT_COMPOSER_END, compEndT0);
+		}
 	}
 
 	// Clean program
@@ -433,7 +612,9 @@ function render(gl, modelView, projection, fog, renderEffects) {
  * The entity loop of render()
  */
 function renderList(modelView, projection, renderEffects, tick) {
+	const perfOn = PerfProbe.enabled;
 	let i, count;
+	let rendered = 0;
 
 	for (i = 0, count = _list.length; i < count; ++i) {
 		if (
@@ -451,6 +632,10 @@ function renderList(modelView, projection, renderEffects, tick) {
 
 				_gidMap.delete(_list[i].GID);
 				releaseGr2(_list[i]);
+				releaseEffects(_list[i]);
+				// The batch is still recording here: the composite texture is
+				// released after the flush, not now.
+				EntityComposer.remove(_list[i]);
 				_list[i].clean();
 				_list.splice(i, 1);
 				i--;
@@ -461,8 +646,16 @@ function renderList(modelView, projection, renderEffects, tick) {
 			if (_list[i].culled) {
 				continue;
 			}
-			_list[i].render(modelView, projection);
+			_list[i].render(modelView, projection, tick);
+			rendered++;
 		}
+	}
+
+	if (perfOn) {
+		PerfProbe.inc(
+			renderEffects ? PerfProbe.COUNTER.EFFECT_ENTITIES_RENDERED : PerfProbe.COUNTER.ENTITIES_RENDERED,
+			rendered
+		);
 	}
 }
 
@@ -508,8 +701,12 @@ function intersect() {
 
 	// Only re-sort pick list when entities or priority changed
 	if (_pickSortDirty || _lastSupportPriority !== _supportPriority) {
+		const sortT0 = PerfProbe.enabled ? performance.now() : 0;
 		_pickList = _list.slice();
 		_pickList.sort(sortByPriority);
+		if (PerfProbe.enabled) {
+			PerfProbe.endPhase(PerfProbe.PHASE.ENT_PICK_SORT, sortT0);
+		}
 		_pickSortDirty = false;
 		_lastSupportPriority = _supportPriority;
 	}
@@ -536,6 +733,17 @@ function intersect() {
 			if (dx * dx + dy * dy > viewAreaSq) {
 				continue;
 			}
+		}
+
+		// Non-pickable entities (and the afterimages client effects leave)
+		if (
+			entity.isAfterimage ||
+			entity.objecttype === Entity.TYPE_EFFECT ||
+			entity.objecttype === Entity.TYPE_FALCON ||
+			entity.objecttype === Entity.TYPE_WUG ||
+			entity.objecttype === Entity.TYPE_CART
+		) {
+			continue;
 		}
 
 		// No picking on dead entites
@@ -775,6 +983,10 @@ const EntityManager = {
 	removeLife: removeLife,
 	clearLifeCache: clearLifeCache,
 
+	registerPos: registerPos,
+	unregisterPos: unregisterPos,
+	isRegisterCell: isRegisterCell,
+
 	cull: cull,
 	render: render,
 	renderWaterDepth: renderWaterDepth,
@@ -782,7 +994,8 @@ const EntityManager = {
 	setSupportPicking: setSupportPicking,
 
 	pendingTransformations: pendingTransformations,
-	storePendingTransform: storePendingTransform
+	storePendingTransform: storePendingTransform,
+	setEffectRelease: setEffectRelease
 };
 
 /**

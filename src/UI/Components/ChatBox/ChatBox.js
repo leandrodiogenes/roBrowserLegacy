@@ -1544,6 +1544,26 @@ ChatBox.messageToHTML = function messageToHTML(text) {
 };
 
 /**
+ * A sent message back in a chat line, as the line holds it while being
+ * written: text escaped, item links as their tag spans (WhisperBox's history)
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+ChatBox.messageToInputHTML = function messageToInputHTML(text) {
+	return String(text || '')
+		.split(ITEM_LINK)
+		.map((part, i) => {
+			if (!(i % 2)) {
+				return ChatBox.escapeHTML(part);
+			}
+			const item = DB.parseItemLink(part);
+			return `<span data-item="${ChatBox.escapeHTML(part)}" class="item-link" style="color:#A9B95F;">&lt;${ChatBox.escapeHTML(item.name)}&gt;</span>`;
+		})
+		.join('');
+};
+
+/**
  * Add text to chatbox
  *
  * @see docs/reference/chat/text-parsing.md

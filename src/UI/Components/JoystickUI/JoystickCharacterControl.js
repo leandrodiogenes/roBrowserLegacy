@@ -9,6 +9,7 @@
  */
 
 import Session from 'Engine/SessionStorage.js';
+import MovementController from 'Engine/MapEngine/MovementController.js';
 import EntityManager from 'Renderer/EntityManager.js';
 import Network from 'Network/NetworkManager.js';
 import PACKET from 'Network/PacketStructure.js';
@@ -131,20 +132,22 @@ function attack(repeat) {
 	// click (search used attack_range + 1, so a zero-length path means the
 	// player is already close enough).
 	if (count < 2) {
-		Session.moveAction = null;
+		MovementController.clearPlayerMoveAction();
 		Network.sendPacket(pkt);
 		return true;
 	}
 
-	Session.moveAction = pkt;
+	const destX = out[(count - 1) * 2];
+	const destY = out[(count - 1) * 2 + 1];
+	MovementController.setMoveAction(pkt, destX, destY);
 
 	if (PACKETVER.value >= 20180307) {
 		pkt = new PACKET.CZ.REQUEST_MOVE2();
 	} else {
 		pkt = new PACKET.CZ.REQUEST_MOVE();
 	}
-	pkt.dest[0] = out[(count - 1) * 2];
-	pkt.dest[1] = out[(count - 1) * 2 + 1];
+	pkt.dest[0] = destX;
+	pkt.dest[1] = destY;
 	Network.sendPacket(pkt);
 	return true;
 }

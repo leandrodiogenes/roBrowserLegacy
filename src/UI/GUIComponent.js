@@ -9,193 +9,50 @@
  * @author AoShinHo
  */
 
-import CommonCSS from './Common.css?raw';
+import CommonCSS from 'UI/Common.css?raw';
+import { attachFrameTooltips } from 'UI/GUI/ButtonTooltip.js';
 import Mouse from 'Controls/MouseEventHandler.js';
-import UIPreferences from 'Preferences/UI.js';
 import Session from 'Engine/SessionStorage.js';
-import Targa from 'Loaders/Targa.js';
 import ClampToViewport from 'UI/ClampToViewport.js';
 import UIScale from 'UI/UIScale.js';
 import whenDrawn from 'UI/WhenDrawn.js';
+import { ensureDeps, getCursor, getEntityManager, getRenderer } from 'UI/GUI/GUIDeps.js';
+import { addNoCursorFallback, trackNoCursorStyle, untrackNoCursorStyle } from 'UI/GUI/NoCursorFallback.js';
+import { attachDraggable } from 'UI/GUI/Draggable.js';
+import { MouseMode, frozenBy, setupMouseMode, setupShadowCursorEvents } from 'UI/GUI/MouseMode.js';
+import { setupScrollbars } from 'UI/GUI/Scrollbars.js';
+import { parseHTML, processAllDataAttrs, processDataAttrs } from 'UI/GUI/DataAttrs.js';
+import { createUIProxy } from 'UI/GUI/UIProxy.js';
 
-/**
- * Heavy modules loaded lazily to keep viewer bundles lightweight.
- * In Online/full-game context these resolve instantly (already loaded).
- * In viewer context they are never triggered.
- */
-let _Cursor = null;
-let _DB = null;
-let _Client = null;
-let _Renderer = null;
-let _EntityManager = null;
-let _ScrollBar = null;
+const _supportsAdoptedSheets =
+	typeof CSSStyleSheet !== 'undefined' &&
+	typeof CSSStyleSheet.prototype.replaceSync === 'function' &&
+	typeof ShadowRoot !== 'undefined' &&
+	'adoptedStyleSheets' in ShadowRoot.prototype;
 
-let _depsPromise = null;
+let _commonStyleSheet = null;
+const _componentStyleSheets = new Map();
 
-async function _loadHeavyDeps() {
-	if (_Cursor) return;
-	const [CursorMod, DBMod, ClientMod, RendererMod, EntityManagerMod, ScrollBarMod] = await Promise.all([
-		import('UI/CursorManager.js'),
-		import('DB/DBManager.js'),
-		import('Core/Client.js'),
-		import('Renderer/Renderer.js'),
-		import('Renderer/EntityManager.js'),
-		import('UI/Scrollbar.js')
-	]);
-	_Cursor = CursorMod.default;
-	_DB = DBMod.default;
-	_Client = ClientMod.default;
-	_Renderer = RendererMod.default;
-	_EntityManager = EntityManagerMod.default;
-	_ScrollBar = ScrollBarMod.default;
+function getCommonStyleSheet() {
+	if (!_commonStyleSheet) {
+		_commonStyleSheet = new CSSStyleSheet();
+		_commonStyleSheet.replaceSync(CommonCSS);
+	}
+	return _commonStyleSheet;
 }
 
-function _ensureDeps() {
-	if (!_depsPromise) {
-		_depsPromise = _loadHeavyDeps();
-	}
-	return _depsPromise;
-}
-
-let _noCursorStyles;
-let _noCursorMedia = 'not all';
-
-function _supportsStyleQueries() {
-	const probe = document.createElement('div');
-	probe.innerHTML = '<style>@container style(--ro-probe: 1) { i { color: rgb(1, 2, 3); } }</style><i></i>';
-	probe.style.setProperty('--ro-probe', '1');
-	document.body.appendChild(probe);
-	const supported = getComputedStyle(probe.lastChild).color === 'rgb(1, 2, 3)';
-	probe.remove();
-	return supported;
-}
-
-function _syncNoCursorStyles() {
-	const media = document.body.classList.contains('custom-cursor') ? 'all' : 'not all';
-	if (media === _noCursorMedia) {
-		return;
-	}
-	_noCursorMedia = media;
-	for (let i = 0; i < _noCursorStyles.length; i++) {
-		_noCursorStyles[i].media = media;
-	}
-}
-
-/**
- * Hides the native cursor in a shadow root where CSS style queries are
- * missing, following body.custom-cursor; null where Common.css handles it.
- * remove() lets go of it, so a closed window is not held.
- *
- * @param {ShadowRoot} shadow
- * @return {?HTMLStyleElement}
- */
-function _addNoCursorFallback(shadow) {
-	if (_noCursorStyles === undefined) {
-		_noCursorStyles = _supportsStyleQueries() ? null : [];
-		if (_noCursorStyles) {
-			_syncNoCursorStyles();
-			new MutationObserver(_syncNoCursorStyles).observe(document.body, {
-				attributes: true,
-				attributeFilter: ['class']
-			});
-		}
-	}
-	if (!_noCursorStyles) {
+function getComponentStyleSheet(cssText) {
+	if (!cssText) {
 		return null;
 	}
-
-	// `media` rather than `disabled`: a style element's sheet, and with it
-	// `disabled`, is rebuilt each time the window is appended again.
-	const style = document.createElement('style');
-	style.setAttribute('data-no-cursor', '');
-	style.media = _noCursorMedia;
-	style.textContent = '* { cursor: none !important; }';
-	shadow.appendChild(style);
-	_noCursorStyles.push(style);
-	return style;
-}
-
-function _trackNoCursorStyle(style) {
-	style.media = _noCursorMedia;
-	if (_noCursorStyles.indexOf(style) === -1) {
-		_noCursorStyles.push(style);
+	let sheet = _componentStyleSheets.get(cssText);
+	if (!sheet) {
+		sheet = new CSSStyleSheet();
+		sheet.replaceSync(cssText);
+		_componentStyleSheets.set(cssText, sheet);
 	}
+	return sheet;
 }
-
-function _untrackNoCursorStyle(style) {
-	const index = _noCursorStyles.indexOf(style);
-	if (index !== -1) {
-		_noCursorStyles.splice(index, 1);
-	}
-}
-
-/**
- * Snap cache shared across all draggable instances (same as UIComponent)
- */
-let _snapCache = [];
-
-/**
- * Mouse interaction modes
- */
-const MouseMode = Object.freeze({
-	CROSS: 0, // Cross the UI and intersect with scene
-	STOP: 1, // Block scene intersection when mouse is over the UI
-	FREEZE: 2 // Block scene intersection while UI is alive
-});
-
-/**
- * STOP-mode guards that think the pointer is over their window, each by the
- * function that checks it still is.
- *
- * A browser fires no mouseenter or mouseleave while a drag is under way, so
- * dragging an item out of a window left its guard entered, and the map took no
- * clicks until the pointer passed over that window again. Every trade starts
- * that way. No mousemove fires during a drag either, so the first one after a
- * dragstart comes once it is over, and that asks every entered guard.
- */
-const _enteredGuards = new Set();
-let _dragged = false;
-if (typeof window !== 'undefined') {
-	window.addEventListener('dragstart', () => (_dragged = true), true);
-	window.addEventListener(
-		'mousemove',
-		() => {
-			if (_dragged) {
-				_dragged = false;
-				_enteredGuards.forEach(check => check());
-			}
-		},
-		true
-	);
-}
-
-/**
- * A clickable a component has marked as refusing the click
- */
-const DENIED_SELECTOR = '.denied';
-
-/**
- * CSS properties that are unitless (don't need 'px')
- */
-const CSS_NUMBER = {
-	zIndex: true,
-	opacity: true,
-	fontWeight: true,
-	lineHeight: true,
-	columnCount: true,
-	fillOpacity: true,
-	orphans: true,
-	widows: true,
-	zoom: true
-};
-
-/**
- * The FREEZE-mode components open now. The map gets its clicks back only when
- * the last one closes, so a window opened over another (an InputBox over a
- * shop) cannot unfreeze it.
- * @type {Set<GUIComponent>}
- */
-const _frozenBy = new Set();
 
 class GUIComponent {
 	/**
@@ -214,7 +71,10 @@ class GUIComponent {
 
 		this.mouseMode = MouseMode.STOP;
 		this.needFocus = true;
+		this.hasScrollbars = true;
+		this.prepareDetached = false;
 		this.manager = null; // Set by UIManager.addComponent()
+		this._compStyleSheet = null;
 
 		this.__loaded = false;
 		this.__preparing = false;
@@ -264,7 +124,7 @@ class GUIComponent {
 	}
 
 	_prepare() {
-		_ensureDeps();
+		ensureDeps();
 
 		// Create host element
 		this._host = document.createElement('div');
@@ -275,19 +135,29 @@ class GUIComponent {
 		// Attach Shadow DOM (open for devtools inspection)
 		this._shadow = this._host.attachShadow({ mode: 'open' });
 
-		// Inject Common CSS (shared, immutable)
-		const commonStyle = document.createElement('style');
-		commonStyle.textContent = CommonCSS;
-		this._shadow.appendChild(commonStyle);
+		// Share parsed CSSStyleSheets across ShadowRoots when supported (avoids
+		// reparsing Common.css + component CSS for every cloned component)
+		if (_supportsAdoptedSheets) {
+			const commonSheet = getCommonStyleSheet();
+			const compSheet = getComponentStyleSheet(this._cssText);
+			this._compStyleSheet = compSheet;
+			this._shadow.adoptedStyleSheets = compSheet ? [commonSheet, compSheet] : [commonSheet];
+			this._noCursorStyle = addNoCursorFallback(this._shadow);
+		} else {
+			// Inject Common CSS (shared, immutable)
+			const commonStyle = document.createElement('style');
+			commonStyle.textContent = CommonCSS;
+			this._shadow.appendChild(commonStyle);
 
-		// Hide native cursor where style queries are missing
-		this._noCursorStyle = _addNoCursorFallback(this._shadow);
+			// Hide native cursor where style queries are missing
+			this._noCursorStyle = addNoCursorFallback(this._shadow);
 
-		// Inject component CSS (hot-reloadable)
-		const compStyle = document.createElement('style');
-		compStyle.setAttribute('data-component', this.name);
-		compStyle.textContent = this._cssText || '';
-		this._shadow.appendChild(compStyle);
+			// Inject component CSS (hot-reloadable)
+			const compStyle = document.createElement('style');
+			compStyle.setAttribute('data-component', this.name);
+			compStyle.textContent = this._cssText || '';
+			this._shadow.appendChild(compStyle);
+		}
 
 		// Create inner container for component content
 		this._container = document.createElement('div');
@@ -306,7 +176,9 @@ class GUIComponent {
 		// Create jQuery compatibility proxy
 		this._createUIProxy();
 
-		document.body.appendChild(this._host);
+		if (!this.prepareDetached) {
+			document.body.appendChild(this._host);
+		}
 
 		// Initialize (subclass provides this)
 		if (this.init) {
@@ -316,7 +188,12 @@ class GUIComponent {
 		// Mouse intersection handling
 		this._setupMouseMode();
 
-		this._host.remove();
+		// The close button names the key that does the same (client tooltip)
+		attachFrameTooltips(this);
+
+		if (!this.prepareDetached) {
+			this._host.remove();
+		}
 		whenDrawn.suspend(this._host);
 	}
 
@@ -348,7 +225,7 @@ class GUIComponent {
 		parent.appendChild(this._host);
 		whenDrawn.resume(this._host);
 		if (this._noCursorStyle) {
-			_trackNoCursorStyle(this._noCursorStyle);
+			trackNoCursorStyle(this._noCursorStyle);
 		}
 
 		// Bind keydown
@@ -358,11 +235,13 @@ class GUIComponent {
 
 		// Freeze mode
 		if (this.mouseMode === MouseMode.FREEZE) {
-			_frozenBy.add(this);
+			if (!frozenBy.includes(this)) {
+				frozenBy.push(this);
+			}
 			Mouse.intersect = false;
 			Session.FreezeUI = true;
-			_EntityManager?.setOverEntity(null);
-			_Cursor?.setType(_Cursor?.ACTION?.DEFAULT ?? 0);
+			getEntityManager()?.setOverEntity(null);
+			getCursor()?.setType(getCursor()?.ACTION?.DEFAULT ?? 0);
 		}
 
 		// Draw at its UI scale before it places itself
@@ -373,8 +252,10 @@ class GUIComponent {
 			this.onAppend();
 		}
 
-		// Scrollbars
-		this._setupScrollbars();
+		// Scrollbars (skipped for lightweight non-scrolling components like EntityRoom)
+		if (this.hasScrollbars !== false) {
+			this._setupScrollbars();
+		}
 
 		// Fix position overflow
 		this._fixPositionOverflow();
@@ -393,8 +274,8 @@ class GUIComponent {
 	 */
 	_fixPositionOverflow() {
 		if (!this._host || !this._isDraggable) return;
-		const WIDTH = _Renderer?.width ?? window.innerWidth;
-		const HEIGHT = _Renderer?.height ?? window.innerHeight;
+		const WIDTH = getRenderer()?.width ?? window.innerWidth;
+		const HEIGHT = getRenderer()?.height ?? window.innerHeight;
 		ClampToViewport(this._host, WIDTH, HEIGHT, this.magnet);
 	}
 
@@ -429,16 +310,16 @@ class GUIComponent {
 			UIScale.detach(this);
 			whenDrawn.suspend(this._host);
 			if (this._noCursorStyle) {
-				_untrackNoCursorStyle(this._noCursorStyle);
+				untrackNoCursorStyle(this._noCursorStyle);
 			}
 
-			// Freeze mode cleanup: only once no frozen window is left. A shop
-			// asks for an amount in an InputBox, and both freeze; closing the
-			// InputBox used to hand the map its clicks back while the shop was
-			// still open, so pressing Buy also walked to where it was pressed.
+			// Freeze mode cleanup
 			if (this.mouseMode === MouseMode.FREEZE) {
-				_frozenBy.delete(this);
-				if (_frozenBy.size === 0) {
+				const index = frozenBy.indexOf(this);
+				if (index !== -1) {
+					frozenBy.splice(index, 1);
+				}
+				if (!frozenBy.length) {
 					Mouse.intersect = true;
 					Session.FreezeUI = false;
 				}
@@ -460,6 +341,17 @@ class GUIComponent {
 	 */
 	get scale() {
 		return UIScale.of(this);
+	}
+
+	/**
+	 * Tell the window's mouse guard the pointer has left.
+	 *
+	 * Hiding is display:none, and a browser fires no mouseleave for an element
+	 * that disappears under the pointer. A STOP-mode window hidden while hovered
+	 * kept the map from taking clicks until it was shown and left again.
+	 */
+	_releaseMouse() {
+		(this.__mouseStopBlock || this._host).dispatchEvent(new Event('mouseleave'));
 	}
 
 	// ─── Focus / zIndex management ─────────────────────────
@@ -546,6 +438,8 @@ class GUIComponent {
 
 		// Scaled as the window it copies (UI/UIScale.js): every WhisperBox, whatever its name
 		cloned.scaleName = this.scaleName || this.name;
+		cloned.hasScrollbars = this.hasScrollbars;
+		cloned.prepareDetached = this.prepareDetached;
 
 		if (full) {
 			for (const key of Object.keys(this)) {
@@ -553,6 +447,7 @@ class GUIComponent {
 					key === '_host' ||
 					key === '_shadow' ||
 					key === '_container' ||
+					key === '_compStyleSheet' ||
 					key === 'ui' ||
 					key === '__loaded' ||
 					key === '__preparing' ||
@@ -665,272 +560,11 @@ class GUIComponent {
 	 * @returns {GUIComponent} this
 	 */
 	draggable(handle) {
-		const host = this._host;
-		const component = this;
-		const SNAP_DISTANCE = 10;
-
-		if (!host) return this;
-
-		this._isDraggable = true;
-
-		// Resolve handle element
-		let handleEl;
-		if (!handle) {
-			handleEl = host;
-		} else if (typeof handle === 'string') {
-			handleEl = this._shadow.querySelector(handle) || this._container.querySelector(handle);
-		} else if (handle instanceof HTMLElement) {
-			handleEl = handle;
-		} else {
-			// jQuery object from legacy code — extract native element
-			handleEl = handle[0] || handle;
-		}
-
-		if (!handleEl) return this;
-
-		const onStart = event => {
-			if (component.canStartDrag && !component.canStartDrag(event)) return;
-			component.cancelDrag();
-			if (event.type === 'touchstart') {
-				Mouse.screen.x = event.touches[0].pageX;
-				Mouse.screen.y = event.touches[0].pageY;
-			} else if (event.which !== 1) {
-				return;
-			}
-
-			const x = host.offsetLeft - Mouse.screen.x;
-			const y = host.offsetTop - Mouse.screen.y;
-			// On-screen size: a scaled window (UI/UIScale.js) is larger than its layout box
-			const hostRect = host.getBoundingClientRect();
-			const width = hostRect.width;
-			const height = hostRect.height;
-
-			// Build snap cache from other active components
-			_snapCache = [];
-			if (UIPreferences.windowmagnet && component.manager) {
-				const hostParent = host.offsetParent;
-				const components = component.manager.components;
-				for (const name in components) {
-					const other = components[name];
-					if (
-						!other ||
-						other === component ||
-						!other.__active ||
-						!other.needFocus ||
-						!other.ui ||
-						!other.ui.is(':visible')
-					)
-						continue;
-
-					const el = other._host || (other.ui && other.ui[0]);
-					if (!el) continue;
-
-					if (hostParent && el.offsetParent && el.offsetParent !== hostParent) {
-						continue;
-					}
-
-					// On-screen box: a scaled window (UI/UIScale.js) is larger than its layout box
-					const rect = el.getBoundingClientRect();
-					_snapCache.push({
-						left: rect.left,
-						top: rect.top,
-						right: rect.right,
-						bottom: rect.bottom
-					});
-				}
-			}
-
-			host.style.transition = '';
-			// Force reflow to apply immediately
-			host.offsetHeight; // eslint-disable-line no-unused-expressions
-
-			let drag;
-			let currentOpacity = 1.0;
-			let lastMx = Mouse.screen.x;
-			let lastMy = Mouse.screen.y;
-			const startMx = lastMx,
-				startMy = lastMy;
-			let moved = false;
-
-			// Stop drag on mouseup / touchend
-			const onEnd = (ev, cancelled = false) => {
-				if (ev.type === 'touchend' || ev.which === 1 || ev.isTrigger) {
-					cancelAnimationFrame(drag);
-					window.removeEventListener('mouseup', onEnd);
-					window.removeEventListener('touchend', onEnd);
-					_snapCache = [];
-					window.removeEventListener('blur', cancel);
-					component._cancelDrag = null;
-					component.onDragStop?.(ev, { moved, cancelled });
-					if (cancelled) {
-						host.style.opacity = '1';
-						host.style.transition = '';
-						return;
-					}
-
-					if (component.gridSnap) {
-						const gw = component.gridSnap.width;
-						const gh = component.gridSnap.height;
-						const padX = component.gridSnap.padX || 0;
-						const padY = component.gridSnap.padY || 0;
-
-						const curRect = host.getBoundingClientRect();
-						const maxXI = Math.floor(((_Renderer?.width ?? window.innerWidth) - width - padX) / gw);
-						const maxYI = Math.floor(((_Renderer?.height ?? window.innerHeight) - height - padY) / gh);
-
-						let gxi = Math.round((curRect.left - padX) / gw);
-						let gyi = Math.round((curRect.top - padY) / gh);
-						gxi = Math.max(0, Math.min(gxi, maxXI));
-						gyi = Math.max(0, Math.min(gyi, maxYI));
-
-						const snappedX = gxi * gw + padX;
-						const snappedY = gyi * gh + padY;
-
-						host.style.transition = `left ${component.snapDuration || 150}ms, top ${component.snapDuration || 150}ms, opacity 150ms`;
-						host.style.left = snappedX + 'px';
-						host.style.top = snappedY + 'px';
-						host.style.opacity = '1';
-
-						const onTransEnd = () => {
-							host.style.transition = '';
-							host.removeEventListener('transitionend', onTransEnd);
-							if (component.onDragEnd) component.onDragEnd();
-						};
-						host.addEventListener('transitionend', onTransEnd);
-					} else {
-						host.style.transition = 'opacity 150ms';
-						host.style.opacity = '1';
-						const onTransEnd = () => {
-							host.style.transition = '';
-							host.removeEventListener('transitionend', onTransEnd);
-							if (component.onDragEnd) component.onDragEnd();
-						};
-						host.addEventListener('transitionend', onTransEnd);
-					}
-				}
-			};
-
-			const cancel = () => onEnd({ isTrigger: true }, true);
-			component._cancelDrag = cancel;
-			if (component.canStartDrag) window.addEventListener('blur', cancel);
-			window.addEventListener('mouseup', onEnd);
-			window.addEventListener('touchend', onEnd);
-
-			// Drag loop
-			const dragging = () => {
-				const mx = Mouse.screen.x;
-				const my = Mouse.screen.y;
-
-				// Skip frame if mouse hasn't moved
-				if (mx === lastMx && my === lastMy) {
-					drag = requestAnimationFrame(dragging);
-					return;
-				}
-				if (component.canStartDrag && !component.canStartDrag(event)) {
-					cancel();
-					return;
-				}
-				if (!moved && Math.hypot(mx - startMx, my - startMy) < (component.dragThreshold || 0)) {
-					drag = requestAnimationFrame(dragging);
-					return;
-				}
-				moved = true;
-				lastMx = mx;
-				lastMy = my;
-
-				let x_ = mx + x;
-				let y_ = my + y;
-				currentOpacity = component.dragOpacity ?? Math.max(currentOpacity - 0.02, 0.7);
-
-				// Reset magnet
-				if (component.magnet) {
-					component.magnet.TOP =
-						component.magnet.BOTTOM =
-						component.magnet.LEFT =
-						component.magnet.RIGHT =
-							false;
-				}
-
-				// Border magnet
-				if (Math.abs(x_) < SNAP_DISTANCE) {
-					x_ = 0;
-					if (component.magnet) component.magnet.LEFT = true;
-				}
-				if (Math.abs(y_) < SNAP_DISTANCE) {
-					y_ = 0;
-					if (component.magnet) component.magnet.TOP = true;
-				}
-				if (Math.abs(x_ + width - Mouse.screen.width) < SNAP_DISTANCE) {
-					x_ = Mouse.screen.width - width;
-					if (component.magnet) component.magnet.RIGHT = true;
-				}
-				if (Math.abs(y_ + height - Mouse.screen.height) < SNAP_DISTANCE) {
-					y_ = Mouse.screen.height - height;
-					if (component.magnet) component.magnet.BOTTOM = true;
-				}
-
-				// Window magnet (snap to other components)
-				if (UIPreferences.windowmagnet && component.manager) {
-					const lockX = component.magnet && (component.magnet.LEFT || component.magnet.RIGHT);
-					const lockY = component.magnet && (component.magnet.TOP || component.magnet.BOTTOM);
-					let snapX = null,
-						snapY = null;
-					let snapXD = SNAP_DISTANCE + 1,
-						snapYD = SNAP_DISTANCE + 1;
-
-					const checkX = val => {
-						const d = Math.abs(val - x_);
-						if (d < snapXD) {
-							snapXD = d;
-							snapX = val;
-						}
-					};
-					const checkY = val => {
-						const d = Math.abs(val - y_);
-						if (d < snapYD) {
-							snapYD = d;
-							snapY = val;
-						}
-					};
-					const isNear = (sA, eA, sB, eB) => !(eA + SNAP_DISTANCE < sB || eB + SNAP_DISTANCE < sA);
-
-					for (let i = 0; i < _snapCache.length; i++) {
-						const box = _snapCache[i];
-						if (!lockX && isNear(y_, y_ + height, box.top, box.bottom)) {
-							checkX(box.left);
-							checkX(box.right);
-							checkX(box.left - width);
-							checkX(box.right - width);
-						}
-						if (!lockY && isNear(x_, x_ + width, box.left, box.right)) {
-							checkY(box.top);
-							checkY(box.bottom);
-							checkY(box.top - height);
-							checkY(box.bottom - height);
-						}
-					}
-
-					if (!lockX && snapX !== null) x_ = snapX;
-					if (!lockY && snapY !== null) y_ = snapY;
-				}
-
-				host.style.left = x_ + 'px';
-				host.style.top = y_ + 'px';
-				host.style.opacity = currentOpacity;
-				drag = requestAnimationFrame(dragging);
-			};
-			drag = requestAnimationFrame(dragging);
-		};
-		this._dragHandleDisposers ||= new Set();
-		this._dragHandleDisposers.add(() => {
-			handleEl.removeEventListener('mousedown', onStart);
-			handleEl.removeEventListener('touchstart', onStart);
-		});
-		handleEl.addEventListener('mousedown', onStart);
-		handleEl.addEventListener('touchstart', onStart);
+		attachDraggable(this, handle);
 		return this;
 	}
 
+	// ─── Mouse intersection setup ──────────────────────────
 	cancelDrag() {
 		this._cancelDrag?.();
 	}
@@ -942,258 +576,18 @@ class GUIComponent {
 		this._dragHandleDisposers?.clear();
 	}
 
-	// ─── Mouse intersection setup ──────────────────────────
 	_setupShadowCursorEvents() {
-		const container = this._container;
-		if (!container) return;
-
-		const CLICKABLE_SELECTOR = [
-			'a',
-			'button',
-			'ui-button',
-			'input',
-			'label',
-			'select',
-			'textarea',
-			// Checkbox widgets built as a styled <div> rather than a control, so
-			// they would otherwise be the only clickable thing the cursor ignores.
-			// EquipmentV4's carry the class on a <button> and already matched.
-			'.checkbox',
-			'.item-link',
-			'.draggable',
-			'.ro-custom-scrollbar',
-			'.ro-custom-scrollbar *'
-		].join(',');
-
-		let _hovering = false;
-		let _savedType = _Cursor?.ACTION?.DEFAULT ?? 0;
-
-		// A clickable a component has marked `denied` takes the game's own
-		// refusal cursor instead of the click one. CSS cannot answer this: the
-		// custom cursor forces `cursor: none` across the window, so `not-allowed`
-		// only shows when it is switched off.
-		const cursorFor = target =>
-			(target.closest(DENIED_SELECTOR) ? _Cursor?.ACTION?.NOWALK : _Cursor?.ACTION?.CLICK) ?? 0;
-
-		container.addEventListener('mouseover', e => {
-			const target = e.target;
-			if (target.closest && target.closest(CLICKABLE_SELECTOR)) {
-				if (!_hovering) {
-					_savedType = _Cursor?.getActualType() ?? 0;
-					_hovering = true;
-				}
-				const wanted = cursorFor(target);
-				if ((_Cursor?.getActualType() ?? 0) !== wanted) {
-					_Cursor?.setType(wanted);
-				}
-			}
-		});
-
-		container.addEventListener('mouseout', e => {
-			if (!_hovering) return;
-
-			const related = e.relatedTarget;
-			// Still over a clickable element inside this shadow? Do nothing.
-			if (related && related.closest && related.closest(CLICKABLE_SELECTOR)) {
-				return;
-			}
-
-			_hovering = false;
-			_Cursor?.setType(_savedType);
-		});
-
-		container.addEventListener('mousedown', e => {
-			const target = e.target;
-			if (target.closest && target.closest(CLICKABLE_SELECTOR)) {
-				if (!_hovering) {
-					_savedType = _Cursor?.getActualType() ?? 0;
-					_hovering = true;
-				}
-				// No press animation on a refusal - there is nothing being pressed.
-				if (target.closest(DENIED_SELECTOR)) {
-					_Cursor?.setType(_Cursor?.ACTION?.NOWALK ?? 0);
-				} else {
-					_Cursor?.setType(_Cursor?.ACTION?.CLICK ?? 0, true, 1);
-				}
-			}
-		});
-
-		container.addEventListener('mouseup', e => {
-			const target = e.target;
-			if (target.closest && target.closest(CLICKABLE_SELECTOR)) {
-				const wanted = cursorFor(target);
-				if ((_Cursor?.getActualType() ?? 0) !== wanted) {
-					_Cursor?.setType(wanted);
-				}
-				return;
-			}
-			if (_hovering) {
-				_hovering = false;
-				_Cursor?.setType(_savedType);
-			}
-		});
-	}
-
-	/**
-	 * Tell the window's mouse guard the pointer has left.
-	 *
-	 * Hiding is display:none, and a browser fires no mouseleave for an element
-	 * that disappears under the pointer. A STOP-mode window hidden while hovered
-	 * kept the map from taking clicks until it was shown and left again.
-	 */
-	_releaseMouse() {
-		(this.__mouseStopBlock || this._host).dispatchEvent(new Event('mouseleave'));
+		setupShadowCursorEvents(this);
 	}
 
 	_setupMouseMode() {
-		const element = this.__mouseStopBlock || this._host;
-		if (this.mouseMode === GUIComponent.MouseMode.STOP) {
-			let _intersect;
-			let _enter = 0;
-
-			// The leave a drag swallowed, once the pointer is seen elsewhere.
-			const check = () => {
-				if (_enter > 0 && !(element.isConnected && element.matches(':hover'))) {
-					element.dispatchEvent(new Event('mouseleave'));
-				}
-			};
-
-			element.addEventListener('mouseenter', () => {
-				if (_enter === 0) {
-					_intersect = Mouse.intersect;
-					_enter++;
-					_enteredGuards.add(check);
-					if (_intersect) {
-						Mouse.intersect = false;
-						_Cursor?.setType(_Cursor?.ACTION?.DEFAULT ?? 0);
-						_EntityManager?.setOverEntity(null);
-					}
-				}
-			});
-
-			element.addEventListener('mouseleave', () => {
-				if (_enter > 0) {
-					_enter--;
-					_enteredGuards.delete(check);
-					if (_enter === 0 && _intersect) {
-						if (!Session.FreezeUI) {
-							Mouse.intersect = true;
-						}
-						_EntityManager?.setOverEntity(null);
-					}
-				}
-			});
-
-			// Firefox fix: mouseleave not fired on detach
-			element.addEventListener('x_remove', () => {
-				if (_enter > 0) {
-					_enter = 0;
-					_enteredGuards.delete(check);
-					if (_intersect) {
-						Mouse.intersect = true;
-						_EntityManager?.setOverEntity(null);
-					}
-				}
-			});
-
-			// Focus on mousedown
-			element.addEventListener('mousedown', () => {
-				this.focus();
-
-				// focus() only raises the zIndex. Without moving the real DOM
-				// focus too, clicking a window leaves the tab sequence wherever
-				// it was, so Tab walks the whole document instead of the window
-				// just clicked. Skip it when the focus is already inside, and
-				// let the browser's own default then land it on whatever
-				// focusable control was actually clicked.
-				const host = this._host;
-				if (host && !host.contains(document.activeElement)) {
-					host.tabIndex = -1;
-					host.focus({ preventScroll: true });
-				}
-			});
-		}
-
-		if (this.mouseMode !== GUIComponent.MouseMode.CROSS) {
-			// A UI press must not reach the map, even if an older hover guard restored intersection.
-			element.addEventListener('mousedown', event => event.stopPropagation());
-			element.addEventListener('touchstart', e => e.stopImmediatePropagation());
-		}
-		// Shadow DOM cursor events (clickable hover detection)
-		this._setupShadowCursorEvents();
+		setupMouseMode(this);
 	}
 
 	// ─── Scrollbar setup ───────────────────────────────────
 
 	_setupScrollbars() {
-		const self = this;
-		// Search inside the shadow container, not the host (light DOM)
-		const root = this._container || this._host;
-		// Observe the shadow root to detect changes inside Shadow DOM
-		const observeTarget = this._shadow || this._host;
-
-		setTimeout(() => {
-			if (!this._host || !this._host.parentNode) return;
-
-			const checkScrollbars = el => {
-				// Check the element itself and all descendants
-				const candidates = [el, ...el.querySelectorAll('*')];
-				for (const node of candidates) {
-					if (node.nodeType !== 1) continue;
-
-					if (node._roScrollbarApplied) {
-						_ScrollBar?.applyDOMScrollbar(node);
-						continue;
-					}
-
-					const oy = window.getComputedStyle(node).overflowY;
-					if (oy === 'auto' || oy === 'scroll') {
-						_ScrollBar?.applyDOMScrollbar(node);
-					}
-				}
-			};
-
-			// Stagger checks to wait for CSS parsing
-			checkScrollbars(root);
-			setTimeout(() => checkScrollbars(root), 50);
-			setTimeout(() => checkScrollbars(root), 150);
-			setTimeout(() => checkScrollbars(root), 500);
-
-			// Re-apply on visibility or content changes. A window appended while
-			// already open (the NPC dialog does it for every line) replaces its
-			// observer rather than adding one, or they pile up for the session.
-			if (self.__scrollbarObserver) {
-				self.__scrollbarObserver.disconnect();
-			}
-			const observer = new MutationObserver(mutations => {
-				let needsCheck = false;
-				for (const mutation of mutations) {
-					if (mutation.type === 'childList') {
-						needsCheck = true;
-					} else if (mutation.type === 'attributes') {
-						if (mutation.attributeName === 'style') {
-							const oldVal = mutation.oldValue || '';
-							const wasHidden = oldVal.includes('display: none') || oldVal.includes('display:none');
-							const isHidden = mutation.target.style.display === 'none';
-							if (wasHidden && !isHidden) needsCheck = true;
-						} else if (mutation.attributeName === 'class') {
-							needsCheck = true;
-						}
-					}
-				}
-				if (needsCheck) checkScrollbars(root);
-			});
-
-			observer.observe(observeTarget, {
-				childList: true,
-				subtree: true,
-				attributes: true,
-				attributeOldValue: true,
-				attributeFilter: ['style', 'class']
-			});
-
-			self.__scrollbarObserver = observer;
-		}, 0);
+		setupScrollbars(this);
 	}
 
 	// ─── Process data-* attributes (replaces parseHTML) ────
@@ -1211,148 +605,8 @@ class GUIComponent {
 	 *   when its images were deferred: a different one set since then by the
 	 *   window itself stays
 	 */
-	static processDataAttrs(node, { text = true, images = true, deferredFrom } = {}) {
-		if (!_Client || !_DB) {
-			_ensureDeps().then(() => GUIComponent.processDataAttrs(node, { text, images, deferredFrom }));
-			return;
-		}
-		const background = node.dataset.background;
-		const hover = node.dataset.hover;
-		const down = node.dataset.down;
-		const active = node.dataset.active;
-		const msgId = node.dataset.text;
-		const preload = node.dataset.preload;
-
-		let bgUri = null;
-		let hoverUri = null;
-		let downUri = null;
-		let activeUri = null;
-
-		const state = { hover: false, down: false, active: false };
-
-		const updateBg = () => {
-			if (state.down && downUri) {
-				node.style.backgroundImage = `url(${downUri})`;
-			} else if (state.active && activeUri) {
-				node.style.backgroundImage = `url(${activeUri})`;
-			} else if (state.hover && hoverUri) {
-				node.style.backgroundImage = `url(${hoverUri})`;
-			} else if (bgUri) {
-				node.style.backgroundImage = `url(${bgUri})`;
-			} else {
-				node.style.backgroundImage = '';
-			}
-		};
-
-		// Localized text
-		if (text && msgId && _DB?.getMessage(msgId, '')) {
-			node.textContent = _DB?.getMessage(msgId, '');
-		}
-
-		if (!images) return;
-
-		// Default background
-		if (background) {
-			_Client?.loadFile(_DB.INTERFACE_PATH + background, dataURI => {
-				bgUri = dataURI;
-				if (dataURI instanceof ArrayBuffer) {
-					try {
-						const tga = new Targa();
-						tga.load(new Uint8Array(dataURI));
-						bgUri = tga.getDataURL();
-					} catch (e) {
-						console.error(e.message);
-					}
-				}
-				node.classList.remove('no-texture');
-				// Fetched late, the window may have set its own background
-				// meanwhile (a mini layout, a selected tab): that one stays.
-				if (deferredFrom !== undefined && node.style.backgroundImage !== deferredFrom) return;
-				updateBg();
-			}, () => {
-				// Not every client's data has every window's textures (iRO's
-				// 2026 data has no bank/ folder). Mark the node so a window's
-				// CSS can draw it without one instead of leaving it see-through.
-				node.classList.add('no-texture');
-			});
-		}
-
-		// Active background
-		if (active) {
-			_Client?.loadFile(_DB.INTERFACE_PATH + active, dataURI => {
-				activeUri = dataURI;
-				if (node.classList.contains('active')) {
-					state.active = true;
-					updateBg();
-				}
-			});
-
-			const observer = new MutationObserver(mutations => {
-				for (const m of mutations) {
-					if (m.attributeName === 'class') {
-						const isActive = node.classList.contains('active');
-						if (state.active !== isActive) {
-							state.active = isActive;
-							updateBg();
-						}
-					}
-				}
-			});
-
-			// Kept when the window is removed: remove() fires x_remove on every
-			// node, but a window reuses its nodes when it is appended again, and
-			// nothing processes them a second time. Disconnecting here froze each
-			// data-active image after the window's first removal, such as on a
-			// map change. The observer goes with the node when the node goes.
-			observer.observe(node, { attributes: true, attributeFilter: ['class'] });
-
-			if (!node._roActiveObserver) {
-				node._roActiveObserver = observer;
-			}
-		}
-
-		// Hover background
-		if (hover) {
-			_Client?.loadFile(_DB.INTERFACE_PATH + hover, dataURI => {
-				hoverUri = dataURI;
-			});
-			node.addEventListener('mouseover', () => {
-				state.hover = true;
-				updateBg();
-			});
-			node.addEventListener('mouseout', () => {
-				state.hover = false;
-				updateBg();
-			});
-		}
-
-		// Down background
-		if (down) {
-			_Client?.loadFile(_DB.INTERFACE_PATH + down, dataURI => {
-				downUri = dataURI;
-			});
-			node.addEventListener('mousedown', () => {
-				state.down = true;
-				updateBg();
-			});
-			node.addEventListener('mouseup', () => {
-				state.down = false;
-				updateBg();
-			});
-			if (!hover) {
-				node.addEventListener('mouseout', () => {
-					state.down = false;
-					state.hover = false;
-					updateBg();
-				});
-			}
-		}
-
-		// Preload images
-		if (preload) {
-			const files = preload.split(';').map(f => _DB.INTERFACE_PATH + f.trim());
-			_Client?.loadFiles(files);
-		}
+	static processDataAttrs(node, options) {
+		return processDataAttrs(node, options);
 	}
 
 	/**
@@ -1363,23 +617,7 @@ class GUIComponent {
 	 *   node's images when it is first drawn (UI/WhenDrawn.js)
 	 */
 	_processAllDataAttrs(deferImages = false) {
-		const root = this._shadow || this._host;
-		if (!root) return;
-
-		const selector = '[data-background],[data-hover],[data-down],[data-active],[data-text],[data-preload]';
-		const nodes = root.querySelectorAll(selector);
-		for (const node of nodes) {
-			if (!deferImages) {
-				GUIComponent.processDataAttrs(node);
-				continue;
-			}
-			GUIComponent.processDataAttrs(node, { images: false });
-			const { background, hover, down, active, preload } = node.dataset;
-			if (background || hover || down || active || preload) {
-				const deferredFrom = node.style.backgroundImage;
-				whenDrawn(node, () => GUIComponent.processDataAttrs(node, { text: false, deferredFrom }));
-			}
-		}
+		return processAllDataAttrs(this, deferImages);
 	}
 
 	/**
@@ -1388,14 +626,17 @@ class GUIComponent {
 	 * `this` is the DOM element.
 	 */
 	get parseHTML() {
-		return function () {
-			GUIComponent.processDataAttrs(this);
-		};
+		return parseHTML;
 	}
 
 	// ─── CSS hot-reload ────────────────────────────────────
 
 	reloadCSS(newCssText) {
+		this._cssText = newCssText;
+		if (this._compStyleSheet) {
+			this._compStyleSheet.replaceSync(newCssText || '');
+			return;
+		}
 		if (this._shadow) {
 			const existing = this._shadow.querySelector('style[data-component]');
 			if (existing) {
@@ -1428,182 +669,7 @@ class GUIComponent {
 	 * during the transition period.
 	 */
 	_createUIProxy() {
-		const host = this._host;
-		const component = this;
-		const proxy = {
-			0: host,
-			length: 1,
-
-			css(prop, value) {
-				// Setter: .css({ top: 100, left: 200 })
-				if (typeof prop === 'object') {
-					for (const [k, v] of Object.entries(prop)) {
-						host.style[k] = typeof v === 'number' && !CSS_NUMBER[k] ? v + 'px' : String(v);
-					}
-					return proxy;
-				}
-				if (value === undefined) {
-					// Getter: .css('top')
-					return (
-						window.getComputedStyle(host).getPropertyValue(prop.replace(/([A-Z])/g, '-$1').toLowerCase()) ||
-						host.style[prop]
-					);
-				}
-				// Setter: .css('top', 100)
-				host.style[prop] = typeof value === 'number' && !CSS_NUMBER[prop] ? value + 'px' : String(value);
-				return proxy;
-			},
-
-			offset() {
-				const rect = host.getBoundingClientRect();
-				return { left: rect.left + window.scrollX, top: rect.top + window.scrollY };
-			},
-
-			offsetParent() {
-				let el = host.offsetParent || document.documentElement;
-				while (el && el !== document.documentElement && window.getComputedStyle(el).position === 'static') {
-					el = el.offsetParent;
-				}
-				el = el || document.documentElement;
-				return {
-					length: el ? 1 : 0,
-					0: el
-				};
-			},
-
-			position() {
-				return {
-					left: host.offsetLeft,
-					top: host.offsetTop
-				};
-			},
-
-			width() {
-				return host.getBoundingClientRect().width;
-			},
-			height() {
-				return host.getBoundingClientRect().height;
-			},
-
-			is(selector) {
-				if (selector === ':visible') {
-					return host.style.display !== 'none' && host.offsetParent !== null;
-				}
-				return host.matches(selector);
-			},
-
-			show() {
-				host.style.display = '';
-				component._fixPositionOverflow();
-				return proxy;
-			},
-			hide() {
-				host.style.display = 'none';
-				component._releaseMouse();
-				return proxy;
-			},
-			toggle() {
-				if (host.style.display === 'none') {
-					host.style.display = '';
-					component._fixPositionOverflow();
-				} else {
-					host.style.display = 'none';
-					component._releaseMouse();
-				}
-				return proxy;
-			},
-
-			parent() {
-				return {
-					length: host.parentNode ? 1 : 0,
-					append(child) {
-						host.parentNode?.appendChild(child._host || child[0] || child);
-					}
-				};
-			},
-
-			detach() {
-				if (host.parentNode) host.parentNode.removeChild(host);
-				return proxy;
-			},
-
-			appendTo(target) {
-				const t = typeof target === 'string' ? document.querySelector(target) : target[0] || target;
-				if (t) t.appendChild(host);
-				return proxy;
-			},
-
-			trigger(eventName) {
-				host.dispatchEvent(new CustomEvent(eventName, { bubbles: true }));
-				return proxy;
-			},
-
-			find(selector) {
-				const root = host.shadowRoot || host;
-				const results = root.querySelectorAll(selector);
-				const wrapper = {
-					length: results.length,
-					0: results[0],
-					each(fn) {
-						results.forEach((el, i) => fn.call(el, i, el));
-						return wrapper;
-					},
-					click(fn) {
-						results.forEach(el => el.addEventListener('click', fn));
-						return wrapper;
-					},
-					text(val) {
-						if (val === undefined) return results[0]?.textContent || '';
-						results.forEach(el => {
-							el.textContent = val;
-						});
-						return wrapper;
-					},
-					show() {
-						results.forEach(el => {
-							el.style.display = '';
-						});
-						return wrapper;
-					},
-					hide() {
-						results.forEach(el => {
-							el.style.display = 'none';
-						});
-						return wrapper;
-					},
-					css(prop, value) {
-						if (typeof prop === 'object') {
-							results.forEach(el => {
-								for (const [k, v] of Object.entries(prop)) {
-									el.style[k] = typeof v === 'number' && !CSS_NUMBER[k] ? v + 'px' : String(v);
-								}
-							});
-							return wrapper;
-						}
-						if (value === undefined) {
-							return results[0]
-								? window
-										.getComputedStyle(results[0])
-										.getPropertyValue(prop.replace(/([A-Z])/g, '-$1').toLowerCase())
-								: '';
-						}
-						results.forEach(el => {
-							el.style[prop] =
-								typeof value === 'number' && !CSS_NUMBER[prop] ? value + 'px' : String(value);
-						});
-						return wrapper;
-					},
-					height() {
-						return results[0] ? results[0].getBoundingClientRect().height : 0;
-					},
-					width() {
-						return results[0] ? results[0].getBoundingClientRect().width : 0;
-					}
-				};
-				return wrapper;
-			}
-		};
-		this.ui = proxy;
+		return createUIProxy(this);
 	}
 }
 

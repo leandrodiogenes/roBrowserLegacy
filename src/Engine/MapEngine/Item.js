@@ -25,11 +25,14 @@ import CartItems from 'UI/Components/CartItems/CartItems.js';
 import Equipment from 'UI/Components/Equipment/Equipment.js';
 import PlayerViewEquip from 'UI/Components/PlayerViewEquip/PlayerViewEquip.js';
 import SwitchEquip from 'UI/Components/SwitchEquip/SwitchEquip.js';
+import { resolveEntityWeapons } from 'Engine/MapEngine/OffhandWeapon.js';
 import Storage from 'UI/Components/Storage/Storage.js';
 import MakeItemSelection from 'UI/Components/MakeItemSelection/MakeItemSelection.js';
 import ItemListWindowSelection from 'UI/Components/MakeItemSelection/ItemListWindowSelection.js';
 import EffectManager from 'Renderer/EffectManager.js';
 import { htmlToText } from 'Utils/HtmlHelper.js';
+import MergeItem from 'UI/Components/MergeItem/MergeItem.js';
+import ItemParamChange from 'UI/Components/ItemParamChange/ItemParamChange.js';
 
 /**
  * Spam an item on the map
@@ -118,6 +121,8 @@ function onIventoryRemoveItem(pkt) {
 function onEquipementTakeOff(pkt) {
 	if (pkt.result) {
 		const item = Equipment.unEquip(pkt.index, pkt.wearLocation);
+		// UnequipItem: the stat change popup counts again
+		ItemParamChange.refresh();
 
 		if (item) {
 			item.WearState = 0;
@@ -147,10 +152,28 @@ function onEquipementTakeOff(pkt) {
 			Session.Entity.robe = Equipment.checkEquipLoc(EquipLocation.COSTUME_ROBE);
 		}
 		if (pkt.wearLocation & EquipLocation.WEAPON) {
-			Session.Entity.weapon = 0;
+			const resolved = resolveEntityWeapons(
+				0,
+				Session.Entity.shield,
+				Session.Entity,
+				Session.Entity,
+				Inventory,
+				Equipment
+			);
+			Session.Entity.weapon = resolved.weapon;
+			Session.Entity.shield = resolved.shield;
 		}
 		if (pkt.wearLocation & EquipLocation.SHIELD) {
-			Session.Entity.shield = 0;
+			const resolved = resolveEntityWeapons(
+				Session.Entity.weapon,
+				0,
+				Session.Entity,
+				Session.Entity,
+				Inventory,
+				Equipment
+			);
+			Session.Entity.weapon = resolved.weapon;
+			Session.Entity.shield = resolved.shield;
 		}
 		if (pkt.wearLocation & EquipLocation.COSTUME_HEAD_TOP) {
 			Session.Entity.accessory2 = Equipment.checkEquipLoc(EquipLocation.HEAD_TOP);
@@ -181,8 +204,17 @@ function onEquipementTakeOff(pkt) {
  */
 function onItemEquip(pkt) {
 	if (pkt.result == 1) {
-		const item = Inventory.getUI().removeItem(pkt.index, 1);
-		Equipment.getUI().equip(item, pkt.wearLocation);
+		const item = Inventory.removeItem(pkt.index, 1);
+		// The equip window draws headgear and garments from wItemSpriteNumber,
+		// which only the inventory lists sent at login carry. An item received
+		// later (pickup, NPC, trade) has none, so it drew nothing until relog.
+		// The ack's view id is the same number (0 for slots not drawn).
+		if (item && pkt.viewid !== undefined) {
+			item.wItemSpriteNumber = pkt.viewid;
+		}
+		Equipment.equip(item, pkt.wearLocation);
+		// OnItemEquipped: the stat change popup counts again
+		ItemParamChange.refresh();
 		ChatBox.addText(
 			htmlToText(DB.getItemName(item)) + ' ' + DB.getMessage(170),
 			ChatBox.TYPE.BLUE,
@@ -209,11 +241,19 @@ function onItemEquip(pkt) {
 			Session.Entity.robe = CostumeCheckRobe ? CostumeCheckRobe : pkt.viewid;
 		}
 
-		if (pkt.wearLocation & EquipLocation.WEAPON) {
-			Session.Entity.weapon = pkt.viewid;
-		}
-		if (pkt.wearLocation & EquipLocation.SHIELD) {
-			Session.Entity.shield = pkt.viewid;
+		if (pkt.wearLocation & EquipLocation.WEAPON || pkt.wearLocation & EquipLocation.SHIELD) {
+			const weaponVal = pkt.wearLocation & EquipLocation.WEAPON ? pkt.viewid : Session.Entity.weapon;
+			const shieldVal = pkt.wearLocation & EquipLocation.SHIELD ? pkt.viewid : Session.Entity.shield;
+			const resolved = resolveEntityWeapons(
+				weaponVal,
+				shieldVal,
+				Session.Entity,
+				Session.Entity,
+				Inventory,
+				Equipment
+			);
+			Session.Entity.weapon = resolved.weapon;
+			Session.Entity.shield = resolved.shield;
 		}
 
 		// costume override regular equips
@@ -421,6 +461,15 @@ function onCartSetInfo(pkt) {
 
 function onCartRemoveItem(pkt) {
 	CartItems.removeItem(pkt.index, pkt.count);
+}
+
+function onCartOff() {
+	Session.hasCart = false;
+	if (Session.Entity) {
+		Session.Entity._statusCart = false;
+		Session.Entity.setCart(false);
+	}
+	CartItems.remove();
 }
 
 CartItems.reqRemoveItem = function ReqRemoveItem(index, count) {
@@ -716,6 +765,33 @@ function onSwitchEquipRemove(pkt) {
 }
 
 /**
+ * The stacks that can be merged (CGameMode::ReceiveWindow227Entries): none
+ * gives up at once, else the merge window opens on them
+ *
+ * @param {object} pkt - PACKET.ZC.MERGE_ITEM_OPEN
+ */
+function onMergeItemOpen(pkt) {
+	// before 2012-02-28 the packet was 2 bytes, with no list: not this window
+	if (PACKETVER.value < 20120228) {
+		return;
+	}
+	if (!pkt.indexes.length) {
+		Network.sendPacket(new PACKET.CZ.CANCEL_MERGE_ITEM());
+		return;
+	}
+	MergeItem.open(pkt.indexes);
+}
+
+/**
+ * The merge's result (CGameMode::ReceiveWindow227Result)
+ *
+ * @param {object} pkt - PACKET.ZC.ACK_MERGE_ITEM
+ */
+function onMergeItemResult(pkt) {
+	MergeItem.onResult(pkt);
+}
+
+/**
  * Initialize
  */
 export default function ItemEngine() {
@@ -755,6 +831,7 @@ export default function ItemEngine() {
 	Network.hookPacket(PACKET.ZC.ACK_WEAR_EQUIP_V5, onItemEquip);
 	Network.hookPacket(PACKET.ZC.DELETE_ITEM_FROM_BODY, onIventoryRemoveItem);
 	Network.hookPacket(PACKET.ZC.DELETE_ITEM_FROM_CART, onCartRemoveItem);
+	Network.hookPacket(PACKET.ZC.CARTOFF, onCartOff);
 	Network.hookPacket(PACKET.ZC.USE_ITEM_ACK, onItemUseAnswer);
 	Network.hookPacket(PACKET.ZC.USE_ITEM_ACK2, onItemUseAnswer);
 	Network.hookPacket(PACKET.ZC.EQUIP_ARROW, onArrowEquipped);
@@ -790,6 +867,8 @@ export default function ItemEngine() {
 	Network.hookPacket(PACKET.ZC.SEND_SWAP_EQUIPITEM_INFO, onSwitchEquipList);
 	Network.hookPacket(PACKET.ZC.REQ_WEAR_SWITCHEQUIP_ADD_RESULT, onSwitchEquipAdd);
 	Network.hookPacket(PACKET.ZC.REQ_WEAR_SWITCHEQUIP_REMOVE_RESULT, onSwitchEquipRemove);
+	Network.hookPacket(PACKET.ZC.MERGE_ITEM_OPEN, onMergeItemOpen);
+	Network.hookPacket(PACKET.ZC.ACK_MERGE_ITEM, onMergeItemResult);
 
 	Inventory.onUseCard = onUseCard;
 	Inventory.reqMoveItemToCart = reqMoveItemToCart;

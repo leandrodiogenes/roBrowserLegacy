@@ -24,7 +24,13 @@ import Session from 'Engine/SessionStorage.js';
 import PostProcess from 'Renderer/Effects/PostProcess.js';
 import MemoryManager from 'Core/MemoryManager.js';
 import PerfProbe from 'Core/PerfProbe.js';
+import Thread from 'Core/Thread.js';
+import Client from 'Core/Client.js';
 import SpriteBatch from 'Renderer/SpriteBatch.js';
+import EffectManager from 'Renderer/EffectManager.js';
+import Sky from 'Renderer/Effects/Sky.js';
+import CloudWeatherEffect from 'Renderer/Effects/CloudWeatherEffect.js';
+import EntityComposer from 'Renderer/Entity/EntityComposer.js';
 import FramePacer from 'Renderer/FramePacer.js';
 
 const { mat4 } = glMatrix;
@@ -240,8 +246,21 @@ class Renderer {
 		// Sprite batch programs, buffers and atlas pages are rebuilt on next use
 		SpriteBatch.contextRestored();
 
+		// The composite textures died with the lost context: forget them
+		// without trying to delete them.
+		EntityComposer.reset();
+
+		// Invalidate effect shaders, geometry caches, textures, and live instances
+		// so they reinitialize against the restored context.
+		EffectManager.reset(gl);
+		Sky.reset(gl);
+		CloudWeatherEffect.reset(gl);
+
 		// Trigger resize to reset viewport and framebuffers
 		this.resize();
+
+		// Resume GPU texture uploads deferred while context was lost
+		Client.resumePendingGpuUploads();
 
 		// Resume Render Loop
 		this.render();
@@ -371,6 +390,9 @@ class Renderer {
 			const next = FramePacer.next(now, this._lastFrameTime, this.frameLimit);
 
 			if (next < 0) {
+				if (PerfProbe.enabled) {
+					PerfProbe.inc(PerfProbe.COUNTER.PACER_SKIPS);
+				}
 				// Not enough time elapsed for next allowed frame — schedule next rAF and exit
 				this.updateId = _requestAnimationFrame(this._renderBound);
 				return;
@@ -389,20 +411,37 @@ class Renderer {
 		// Use Date.now for serverTick and Events processing, to keep existing behavior intact
 		const newTick = Date.now();
 
-		// Increment serverTick with delta
-		Session.serverTick += newTick - this.tick;
+		// Increment fallback serverTick only before server clock sync is initialized
+		if (!Session.serverTimeInitialized) {
+			Session.serverTick += newTick - this.tick;
+		}
 
 		// Update engine tick
 		this.tick = newTick;
+		MemoryManager.setTick(newTick);
 
 		// Execute events
+		const perfOn = PerfProbe.enabled;
+		let perfT0 = perfOn ? performance.now() : 0;
 		Events.process(this.tick);
+		if (perfOn) {
+			PerfProbe.endPhase(PerfProbe.PHASE.EVENTS, perfT0);
+			perfT0 = performance.now();
+		}
+
+		// Drain queued worker asset callbacks within a per-frame budget
+		Thread.process(4);
+		if (perfOn) {
+			PerfProbe.endPhase(PerfProbe.PHASE.THREAD_PROCESS, perfT0);
+		}
 
 		// Execute render callbacks
 		let i, count;
 		for (i = 0, count = this.renderCallbacks.length; i < count; ++i) {
+			const cb = this.renderCallbacks[i];
+			const cbT0 = perfOn ? performance.now() : 0;
 			try {
-				this.renderCallbacks[i](this.tick, this.gl);
+				cb(this.tick, this.gl);
 			} catch (e) {
 				// Defensive: a single callback shouldn't break the whole loop
 				console.error('[Renderer] render callback error', e);
@@ -421,9 +460,24 @@ class Renderer {
 					GraphicsSettings.bloom = false;
 				}
 			}
+			if (perfOn) {
+				const cbMs = performance.now() - cbT0;
+				const cbName = cb.name || 'anonymous';
+				PerfProbe.addCallbackTime(cbName, cbMs);
+				PerfProbe.addPhase(
+					cbName === 'onRender' ? PerfProbe.PHASE.MAP_RENDER : PerfProbe.PHASE.UI_CALLBACKS,
+					cbMs
+				);
+			}
 		}
 
+		if (perfOn) {
+			perfT0 = performance.now();
+		}
 		Cursor.render(this.tick);
+		if (perfOn) {
+			PerfProbe.endPhase(PerfProbe.PHASE.CURSOR, perfT0);
+		}
 
 		if (PerfProbe.enabled) {
 			PerfProbe.frameEnd();
@@ -443,6 +497,7 @@ class Renderer {
 
 		if (!this.rendering) {
 			this.rendering = true;
+			Thread.setBudgeted(true);
 
 			// Cancel any previous interval/animation to be safe
 			try {
@@ -474,6 +529,8 @@ class Renderer {
 		if (!arguments.length) {
 			this.renderCallbacks.length = 0;
 			this.rendering = false; // Ensure rendering flag is cleared
+			MemoryManager.setTick(0);
+			Thread.setBudgeted(false);
 			try {
 				_cancelAnimationFrame(this.updateId);
 			} catch (e) {

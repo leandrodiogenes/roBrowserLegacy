@@ -10,6 +10,33 @@
 
 #StatusIcons .state {
 	position: absolute;
+	width: 32px;
+	height: 32px;
+}
+
+#StatusIcons .state .pie {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 32px;
+	height: 32px;
+	pointer-events: none;
+	contain: strict;
+}
+
+#StatusIcons .state .stacks {
+	position: absolute;
+	right: 1px;
+	bottom: 0;
+	font: bold 11px Arial;
+	line-height: 11px;
+	color: white;
+	text-shadow:
+		-1px 0 black,
+		1px 0 black,
+		0 -1px black,
+		0 1px black;
+	pointer-events: none;
 }
 
 #StatusIcons .state .description {

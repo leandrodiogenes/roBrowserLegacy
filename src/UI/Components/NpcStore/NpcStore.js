@@ -9,7 +9,6 @@
  */
 
 import DB from 'DB/DBManager.js';
-import ItemType from 'DB/Items/ItemType.js';
 import Client from 'Core/Client.js';
 import Preferences from 'Core/Preferences.js';
 import Session from 'Engine/SessionStorage.js';
@@ -26,6 +25,9 @@ import InputBox from 'UI/Components/InputBox/InputBox.js';
 import ChatBox from 'UI/Components/ChatBox/ChatBox.js';
 import Inventory from 'UI/Components/Inventory/Inventory.js';
 import { InventoryItemTransferPriority } from 'UI/Components/Inventory/InventoryItemTransfer.js';
+import ItemParamChange from 'UI/Components/ItemParamChange/ItemParamChange.js';
+import { itemNameLines, itemNameWidth, vendingNameWidth } from './NpcStoreRows.js';
+import { MAX_PURCHASE_COUNT, isOneEach, merchantDrop, purchaseDrop } from './NpcStoreDeals.js';
 import htmlText from './NpcStore.html?raw';
 import cssText from './NpcStore.css?raw';
 import { onItemDoubleClick } from 'UI/ItemDoubleClick.js';
@@ -62,12 +64,6 @@ NpcStore.mouseMode = GUIComponent.MouseMode.FREEZE;
  * @let {initialPreferences}
  */
 const initialPreferences = {
-	[NpcStore.Type.BARTER_MARKET_EXTENDED]: {
-		inputWindow: { x: 100, y: 100, height: 7, width: 350 },
-		outputWindow: { x: 100 + 350 + 10, y: 100, height: 7, width: 350 },
-		AvailableItemsWindow: { x: 100 + 280 + 10, y: 100 + 4 * 32 - 2 * 32, height: 2 },
-		PurchaseResult: { x: 100 + 280 + 10, y: 100 + 7 * 32 - 2 * 32, height: 2 }
-	},
 	DEFAULT: {
 		inputWindow: { x: 100, y: 100, height: 7, width: 280 },
 		outputWindow: { x: 100 + 280 + 10, y: 100 + 7 * 32 - 2 * 32, height: 2, width: 280 },
@@ -80,6 +76,11 @@ const initialPreferences = {
  * @let {Preferences}
  */
 const _preferences = Preferences.get('NpcStore', {}, 1.0);
+
+// "Don't ask the quantity" starts checked (M_ISDRAGALL defaults to 1)
+if (typeof _preferences.select_all === 'undefined') {
+	_preferences.select_all = true;
+}
 
 /**
  * @let {Array} item list
@@ -251,6 +252,15 @@ NpcStore.onAppend = function onAppend() {
  * Released movement and save preferences
  */
 NpcStore.onRemove = function onRemove() {
+	// The stat change popup goes with the shop (CGameMode closes both)
+	ItemParamChange.remove();
+
+	// MM_RELEASE_QUEST also closes the item description and clears the NPC's picture
+	if (_type === NpcStore.Type.BUY || _type === NpcStore.Type.SELL) {
+		ItemInfo.remove();
+		document.getElementById('cutin')?.remove();
+	}
+
 	const root = NpcStore.getRoot();
 	const InputWindow = root.querySelector('.InputWindow');
 	const OutputWindow = root.querySelector('.OutputWindow');
@@ -388,6 +398,9 @@ NpcStore.setType = function setType(type) {
 	const OutputWindow = root.querySelector('.OutputWindow');
 	const AvailableItemsWindow = root.querySelector('.AvailableItemsWindow');
 	const PurchaseResult = root.querySelector('.PurchaseResult');
+
+	// Markets open UIParaItemShopWnd, whose rows start 10px further left
+	InputWindow.classList.toggle('market', type === NpcStore.Type.MARKETSHOP);
 
 	InputWindow.style.top = `${currentPref.inputWindow.y}px`;
 	InputWindow.style.left = `${currentPref.inputWindow.x}px`;
@@ -569,7 +582,41 @@ NpcStore.submit = function submit() {
 		}
 	}
 
-	NpcStore.onSubmit(output);
+	// NPC buy and sell: send a cart that isn't empty, then close at once (MM_REQ_PURCHASE,
+	// MM_REQ_SELL); a sale goes only while the inventory still holds every count
+	if (_type === NpcStore.Type.BUY || _type === NpcStore.Type.SELL) {
+		const holdsItems =
+			_type !== NpcStore.Type.SELL ||
+			output.every(item => {
+				const owned = Inventory.getItemByIndex(item.index);
+				// equipment comes without a count: one, as the sell list shows it
+				return owned && (owned.count ?? 1) >= item.count;
+			});
+		if (output.length && holdsItems) {
+			NpcStore.onSubmit(output);
+			// Before 2013-12-23 the list itself ends the deal
+			if (PACKETVER.value < 20131223) {
+				_closePacketSent = true;
+			}
+		}
+		NpcStore.remove();
+		return;
+	}
+
+	// Barters send a cart that isn't empty, then close at once: the close packet follows
+	// the purchase (MM_RELEASE_QUEST)
+	if (_type === NpcStore.Type.BARTER_MARKET || _type === NpcStore.Type.BARTER_MARKET_EXTENDED) {
+		if (output.length) {
+			NpcStore.onSubmit(output);
+		}
+		NpcStore.remove();
+		return;
+	}
+
+	// onSubmit returns false to keep the windows and the cart (a check failed)
+	if (NpcStore.onSubmit(output) === false) {
+		return;
+	}
 
 	const root = NpcStore.getRoot();
 	const outputContent = root.querySelector('.OutputWindow .content');
@@ -693,6 +740,80 @@ function amountColumn(item) {
 }
 
 /**
+ * The item's name, wrapped to two lines as DrawWrappedItemName does
+ *
+ * @param {Item} item
+ * @param {number} width
+ * @return {string} html
+ */
+function nameHTML(item, width) {
+	const name = DB.getItemName(item);
+	// A forged or coloured name carries markup: shown whole, not wrapped by width
+	if (/<[a-z]/i.test(name)) {
+		return `<div class="name">${sanitizeHtml(name)}</div>`;
+	}
+	const lines = itemNameLines(name, width);
+	return (
+		`<div class="name${lines.length > 1 ? ' wrapped' : ''}">` +
+		lines.map(line => `<div>${_escapeHTML(line)}</div>`).join('') +
+		`</div>`
+	);
+}
+
+/**
+ * Counts of 1000 or more start at the icon's x, not 14px in (DrawItemAndQuantity)
+ *
+ * @param {number} count
+ * @return {string} class to add
+ */
+function wideCount(count) {
+	return count >= 1000 ? ' wide' : '';
+}
+
+/**
+ * The sell cart and a vendor's cart write " 45 Zeny" as one right-aligned text, every other
+ * list puts a "Z" at width - 18 (UIItemSellWnd / UIMerchantItemPurchaseWnd ::Paint)
+ *
+ * @param {Element} content element
+ * @return {boolean}
+ */
+function zenyUnit(content) {
+	return (_type === NpcStore.Type.SELL || _type === NpcStore.Type.VENDING_STORE) && !content.closest('.InputWindow');
+}
+
+/**
+ * Name width of a priced row, as each client window passes it
+ *
+ * @param {Element} content element
+ * @param {Item} item info
+ * @return {number}
+ */
+function priceRowNameWidth(content, item) {
+	const vending = _type === NpcStore.Type.VENDING_STORE || _type === NpcStore.Type.BUYING_STORE;
+	const discounted =
+		('discountprice' in item && item.price !== item.discountprice) ||
+		('overchargeprice' in item && item.price !== item.overchargeprice);
+
+	// UIItemPurchaseWnd (110) / UIItemSellWnd (100) / UIMerchantItemPurchaseWnd (90): the cart
+	if (!content.closest('.InputWindow')) {
+		return vending ? 90 : itemNameWidth(_type === NpcStore.Type.SELL ? 100 : 110, item.price, discounted);
+	}
+
+	// UIMerchantItemShopWnd (a vendor's or a buying store's items)
+	if (vending) {
+		return vendingNameWidth(content.closest('.InputWindow').offsetWidth || 280, prettyZeny(item.price));
+	}
+
+	// UIParaItemShopWnd (a market's items)
+	if (_type === NpcStore.Type.MARKETSHOP) {
+		return 120;
+	}
+
+	// UIItemShopWnd / UIItemSellWnd
+	return itemNameWidth(100, item.price, discounted);
+}
+
+/**
  * Add item to the list
  *
  * @param {Element} content element
@@ -751,15 +872,17 @@ function addItem(content, item) {
 		amountText = _type === NpcStore.Type.BUYING_STORE ? ' ea.' : '';
 		const amount = amountColumn(item);
 		const html =
-			`<div class="item" draggable="true" data-index="${item.index}">` +
+			// A buying store's wanted list is only to look at: nothing drags from it
+			`<div class="item" draggable="${!(_type === NpcStore.Type.BUYING_STORE && content.closest('.InputWindow'))}" data-index="${item.index}">` +
 			`<div class="icon"></div>` +
-			`<div class="amount${amountClass}">` +
+			`<div class="amount${amountClass}${wideCount(item.count)}">` +
 			(amount === '' && _type === NpcStore.Type.BUYING_STORE ? 0 : amount) +
 			amountText +
 			`</div>` +
-			`<div class="name">${sanitizeHtml(DB.getItemName(item))}</div>` +
-			`<div class="price">${price}</div>` +
-			`<div class="unity">Z</div>` +
+			nameHTML(item, priceRowNameWidth(content, item)) +
+			(zenyUnit(content)
+				? `<div class="price zeny">${price} Zeny</div>`
+				: `<div class="price">${price}</div><div class="unity">Z</div>`) +
 			`</div>`;
 		content.insertAdjacentHTML('beforeend', html);
 	} else if (_type === NpcStore.Type.BARTER_MARKET) {
@@ -769,75 +892,19 @@ function addItem(content, item) {
 			` data-location="${item.location}"` +
 			` data-viewSprite="${item.viewSprite}">` +
 			`<div class="icon"></div>` +
-			`<div class="amount">${isFinite(item.count) ? item.count : ''}</div>` +
-			`<div class="name">${sanitizeHtml(DB.getItemName(item))}</div>` +
+			`<div class="amount${wideCount(item.count)}">${isFinite(item.count) ? item.count : ''}</div>` +
+			nameHTML(item, 100) +
 			`<div class="currency_icon" data-item="${item.currencyITID}"></div>` +
 			`<div class="currency_amount">${item.currencyamount}</div>` +
 			`<div class="currency_nameOverlay">${sanitizeHtml(DB.getItemName(currency_item))} ${item.currencyamount} ea</div>` +
 			`</div>`;
 		content.insertAdjacentHTML('beforeend', html);
-	} else if (_type === NpcStore.Type.BARTER_MARKET_EXTENDED) {
-		let currencySlotsHTML = '';
-		let currencyOverlay = '';
-		if (item.currencyList && item.currencyList.length > 0) {
-			for (let i = 0; i < item.currencyList.length; i++) {
-				const currency = item.currencyList[i];
-				const currencyItem = DB.getItemInfo(currency.ITID);
-
-				currencySlotsHTML +=
-					`<div class="currency_slot" data-item="${currency.ITID}">` +
-					`<div class="expanded_currency_holder">` +
-					`<div class="expanded_currency_icon"></div>` +
-					`</div>` +
-					`<div class="expanded_currency_amount">${currency.amount}</div>` +
-					(currency.refine_level > 0
-						? `<div class="expanded_currency_refinelvl">+${currency.refine_level}</div>`
-						: '') +
-					`</div>`;
-
-				currencyOverlay += `${_escapeHTML(currencyItem.identifiedDisplayName)} ${currency.amount} ea<br>`;
-			}
-		}
-		const html =
-			`<div class="item expanded-barter" draggable="true" data-index="${item.index}"` +
-			` data-weight="${item.weight}"` +
-			` data-location="${item.location}"` +
-			` data-viewSprite="${item.viewSprite}">` +
-			`<div class="expanded_currency_holder">` +
-			`<div class="icon"></div>` +
-			`</div>` +
-			`<div class="amount">${isFinite(item.count) ? item.count : ''}</div>` +
-			`<div class="name">${sanitizeHtml(DB.getItemName(item))}</div>` +
-			`<div class="currency_section">${currencySlotsHTML}</div>` +
-			`<div class="expanded_price">${item.price}z</div>` +
-			`<div class="expanded_currency_nameOverlay">${currencyOverlay}</div>` +
-			`</div>`;
-		content.insertAdjacentHTML('beforeend', html);
-
-		if (item.currencyList && item.currencyList.length > 0) {
-			for (let i = 0; i < item.currencyList.length; i++) {
-				const currency = item.currencyList[i];
-				const currencyItem = DB.getItemInfo(currency.ITID);
-
-				Client.loadFile(
-					DB.INTERFACE_PATH + 'item/' + currencyItem.identifiedResourceName + '.bmp',
-					function (data) {
-						const icons = content.querySelectorAll(
-							`.currency_slot[data-item="${currency.ITID}"] .expanded_currency_icon`
-						);
-						icons.forEach(icon => {
-							icon.style.backgroundImage = `url(${data})`;
-						});
-					}
-				);
-			}
-		}
 	} else {
 		const html =
 			`<div class="item itemAvailable" draggable="true" data-index="${item.index}">` +
 			`<div class="icon"></div>` +
-			`<div class="amount">${isFinite(item.count) ? item.count : ''}</div>` +
-			`<div class="nameOverlay">${sanitizeHtml(DB.getItemName(item))}</div>` +
+			`<div class="amount${wideCount(item.count)}">${isFinite(item.count) ? item.count : ''}</div>` +
+			`<div class="nameOverlay">${_escapeHTML(DB.getItemName(item))}</div>` +
 			`</div>`;
 		content.insertAdjacentHTML('beforeend', html);
 	}
@@ -854,12 +921,6 @@ function addItem(content, item) {
 			});
 		}
 	);
-
-	Client.loadFile(DB.INTERFACE_PATH + 'basic_interface/itemwin_mid.bmp', function (data) {
-		content.querySelectorAll('.expanded_currency_holder').forEach(holder => {
-			holder.style.backgroundImage = `url(${data})`;
-		});
-	});
 
 	Client.loadFile(
 		DB.INTERFACE_PATH +
@@ -948,6 +1009,54 @@ const transferItem = (function () {
 		const outputItem = _output[index];
 		const root = NpcStore.getRoot();
 
+		if (isAdding && _type === NpcStore.Type.BUY) {
+			const deal = purchaseDrop({
+				type: inputItem.type,
+				requested: count,
+				inCart: outputItem.count,
+				price: inputItem.discountprice || inputItem.price,
+				cartTotal: NpcStore.calculateCost(),
+				budget: Session.zeny
+			});
+			deal.messages.forEach(message => {
+				const text = DB.getMessage(message.id);
+				ChatBox.addText(
+					'value' in message ? text.replace('%d', message.value) : text,
+					ChatBox.TYPE.ERROR,
+					ChatBox.FILTER.PUBLIC_LOG
+				);
+			});
+			if (!deal.count) {
+				return;
+			}
+			count = deal.count;
+		}
+
+		if (isAdding && (_type === NpcStore.Type.VENDING_STORE || _type === NpcStore.Type.BUYING_STORE)) {
+			const buyingStore = _type === NpcStore.Type.BUYING_STORE;
+			const deal = merchantDrop({
+				buyingStore,
+				requested: count,
+				inCart: outputItem.count,
+				limit: buyingStore ? inputItem.maxCount : inputItem.count,
+				price: inputItem.price,
+				pending: NpcStore.calculateCost(),
+				zeny: Session.zeny
+			});
+			deal.messages.forEach(message => {
+				const text = DB.getMessage(message.id);
+				ChatBox.addText(
+					'value' in message ? text.replace('%d', message.value) : text,
+					ChatBox.TYPE.ERROR,
+					ChatBox.FILTER.PUBLIC_LOG
+				);
+			});
+			if (!deal.count) {
+				return;
+			}
+			count = deal.count;
+		}
+
 		if (isAdding) {
 			// A market shop's `count` is infinite, so the stall size is the real cap.
 			const available =
@@ -967,9 +1076,7 @@ const transferItem = (function () {
 			}
 
 			if (
-				(_type === NpcStore.Type.BUY ||
-					_type === NpcStore.Type.VENDING_STORE ||
-					_type === NpcStore.Type.MARKETSHOP) &&
+				_type === NpcStore.Type.MARKETSHOP &&
 				NpcStore.calculateCost() + (inputItem.discountprice || inputItem.price) * count > Session.zeny
 			) {
 				ChatBox.addText(DB.getMessage(55), ChatBox.TYPE.ERROR, ChatBox.FILTER.PUBLIC_LOG);
@@ -991,7 +1098,7 @@ const transferItem = (function () {
 
 				if (expectedWeight > Session.Entity.max_weight) {
 					ChatBox.addText(DB.getMessage(56), ChatBox.TYPE.ERROR, ChatBox.FILTER.PUBLIC_LOG);
-					outputItem.count -= count;
+					outputItem.count = originalCount;
 					return;
 				}
 
@@ -1013,14 +1120,12 @@ const transferItem = (function () {
 				outputItem.matcurrency = currencyItem;
 				outputItem.matcurrencyamount = currencyTotal;
 			} else {
-				updateTmpItem(inputItem, outputItem);
-				addItem(fromContent, tmpItem);
+				// A vendor's list keeps showing its stock: the cart only copies from it (UIMerchantItemShopWnd)
+				if (_type !== NpcStore.Type.VENDING_STORE) {
+					updateTmpItem(inputItem, outputItem);
+					addItem(fromContent, tmpItem);
+				}
 				addItem(toContent, outputItem);
-			}
-
-			if (typeof outputItem.maxCount !== 'undefined' && outputItem.count > outputItem.maxCount) {
-				const text = DB.getMessage(1739).replace('%d', outputItem.maxCount);
-				ChatBox.addText(text, ChatBox.TYPE.ERROR, ChatBox.FILTER.PUBLIC_LOG);
 			}
 		} else {
 			count = Math.min(count, outputItem.count);
@@ -1048,9 +1153,11 @@ const transferItem = (function () {
 				outputItem.matcurrencyamount = currencyTotal;
 			}
 
-			updateTmpItem(inputItem, outputItem);
 			addItem(fromContent, outputItem);
-			addItem(toContent, tmpItem);
+			if (_type !== NpcStore.Type.VENDING_STORE) {
+				updateTmpItem(inputItem, outputItem);
+				addItem(toContent, tmpItem);
+			}
 		}
 
 		NpcStore.calculateCost();
@@ -1064,25 +1171,31 @@ const transferItem = (function () {
 function requestMoveItem(index, fromContent, toContent, isAdding, transferAll = false) {
 	let count;
 	const item = isAdding ? _input[index] : _output[index];
-	const isStackable =
-		item.type !== ItemType.WEAPON &&
-		item.type !== ItemType.EQUIP &&
-		item.type !== ItemType.PETEGG &&
-		item.type !== ItemType.PETEQUIP;
+	const barter = _type === NpcStore.Type.BARTER_MARKET || _type === NpcStore.Type.BARTER_MARKET_EXTENDED;
+	// A barter also takes a cash item (type 18) one at a time
+	const isStackable = !isOneEach(item.type) && !(barter && item.type === 18);
 
 	if (isAdding) {
-		count = isFinite(_input[index].count) ? _input[index].count : 1;
+		// The buy list, a vendor's list and a barter drag one: the quantity window starts at 1
+		count =
+			_type === NpcStore.Type.BUY || _type === NpcStore.Type.VENDING_STORE || barter
+				? 1
+				: isFinite(_input[index].count)
+					? _input[index].count
+					: 1;
 	} else {
 		count = _output[index].count;
 	}
 
-	if ((_type === NpcStore.Type.BUY || _type === NpcStore.Type.VENDING_STORE) && !isStackable && isAdding) {
-		if (toContent.querySelector(`.item[data-index="${item.index}"]`)) {
-			return false;
-		}
+	// A second copy of an equipment is refused: MSI_EQUIPITEM_OLNY_ONE (for the NPC buy list, in transferItem)
+	if (_type === NpcStore.Type.VENDING_STORE && !isStackable && isAdding && _output[index].count) {
+		ChatBox.addText(DB.getMessage(119), ChatBox.TYPE.ERROR, ChatBox.FILTER.PUBLIC_LOG);
+		return false;
 	}
 
-	if (transferAll || item.count === 1 || (_type === NpcStore.Type.SELL && _preferences.select_all) || !isStackable) {
+	// A vendor's item always asks a quantity, even the last one of a stack
+	const single = item.count === 1 && !(_type === NpcStore.Type.VENDING_STORE && isAdding);
+	if (transferAll || single || (_type === NpcStore.Type.SELL && _preferences.select_all) || !isStackable) {
 		transferItem(fromContent, toContent, isAdding, index, isFinite(item.count) ? item.count : 1);
 		return false;
 	}
@@ -1092,6 +1205,20 @@ function requestMoveItem(index, fromContent, toContent, isAdding, transferAll = 
 	InputBox.onSubmitRequest = function (_count) {
 		InputBox.remove();
 		if (_count > 0) {
+			// A barter refuses more than 30000 at once (MSI_LIMIT_BUY_ITEM)
+			if (barter && isAdding && _count > MAX_PURCHASE_COUNT) {
+				ChatBox.addText(DB.getMessage(807), ChatBox.TYPE.ERROR, ChatBox.FILTER.PUBLIC_LOG);
+				return;
+			}
+			// UIItemDropCntWnd caps a purchase at 30000 before the cart sees it
+			if (_type === NpcStore.Type.BUY && isAdding && _count > MAX_PURCHASE_COUNT) {
+				_count = MAX_PURCHASE_COUNT;
+				ChatBox.addText(
+					DB.getMessage(1704).replace('%d', MAX_PURCHASE_COUNT),
+					ChatBox.TYPE.ERROR,
+					ChatBox.FILTER.PUBLIC_LOG
+				);
+			}
 			transferItem(fromContent, toContent, isAdding, index, _count);
 		}
 	};
@@ -1133,18 +1260,29 @@ function onDrop(event) {
 		return false;
 	}
 
-	if (data.type !== 'item' || data.from !== 'NpcStore' || data.container === this.className) {
+	const target = windowKey(this);
+	if (
+		data.type !== 'item' ||
+		data.from !== 'NpcStore' ||
+		!WINDOW_KEYS.includes(data.container) ||
+		data.container === target
+	) {
+		return false;
+	}
+
+	// Items to sell go back to the player's own list, never onto the buyer's wanted list
+	if (_type === NpcStore.Type.BUYING_STORE && this.classList.contains('InputWindow')) {
 		return false;
 	}
 
 	const root = NpcStore.getRoot();
+	const from = root.querySelector('.' + data.container + ' .content');
+	const to = this.querySelector('.content');
+	if (!from || !to) {
+		return false;
+	}
 
-	requestMoveItem(
-		data.index,
-		root.querySelector('.' + data.container + ' .content'),
-		this.querySelector('.content'),
-		this.className.indexOf('OutputWindow') !== -1
-	);
+	requestMoveItem(data.index, from, to, target === 'OutputWindow');
 
 	return false;
 }
@@ -1185,7 +1323,20 @@ function onItemInfo(event) {
 function onItemSelected() {
 	let from, to;
 
-	if ((_type === NpcStore.Type.BUY || _type === NpcStore.Type.VENDING_STORE) && !Session.isTouchDevice) {
+	if (
+		(_type === NpcStore.Type.BUY ||
+			_type === NpcStore.Type.CASH_SHOP ||
+			_type === NpcStore.Type.VENDING_STORE ||
+			_type === NpcStore.Type.BUYING_STORE ||
+			_type === NpcStore.Type.BARTER_MARKET ||
+			_type === NpcStore.Type.BARTER_MARKET_EXTENDED) &&
+		!Session.isTouchDevice
+	) {
+		return;
+	}
+
+	// Selling: double-click moves the whole stack, and only with "Don't ask the quantity" on
+	if (_type === NpcStore.Type.SELL && !_preferences.select_all && !Session.isTouchDevice) {
 		return;
 	}
 
@@ -1204,7 +1355,8 @@ function onItemSelected() {
 		parseInt(this.getAttribute('data-index'), 10),
 		from.querySelector('.content'),
 		to.querySelector('.content'),
-		from === input
+		from === input,
+		_type === NpcStore.Type.SELL && _preferences.select_all
 	);
 }
 
@@ -1215,6 +1367,14 @@ function onItemFocus() {
 	const root = NpcStore.getRoot();
 	root.querySelectorAll('.item.selected').forEach(el => el.classList.remove('selected'));
 	this.classList.add('selected');
+
+	// UM_PARAM: an item of an NPC's buy list goes to the stat change popup
+	if (_type === NpcStore.Type.BUY && root.querySelector('.InputWindow').contains(this)) {
+		const item = _input[parseInt(this.getAttribute('data-index'), 10)];
+		if (item) {
+			ItemParamChange.setItem(item.ITID);
+		}
+	}
 }
 
 /**
@@ -1226,22 +1386,21 @@ function onScroll(event) {
 }
 
 /**
+ * The windows an item moves between, named by a class each always carries
+ * (the market style class is added next to InputWindow, so className is not a key)
+ */
+const WINDOW_KEYS = ['InputWindow', 'OutputWindow', 'AvailableItemsWindow'];
+
+function windowKey(element) {
+	const win = element.closest('.InputWindow, .OutputWindow, .AvailableItemsWindow');
+	return win ? WINDOW_KEYS.find(key => win.classList.contains(key)) : undefined;
+}
+
+/**
  * Start dragging an item
  */
 function onDragStart(event) {
-	const root = NpcStore.getRoot();
-	const InputWindow = root.querySelector('.InputWindow');
-	const OutputWindow = root.querySelector('.OutputWindow');
-	const AvailableItemsWindow = root.querySelector('.AvailableItemsWindow');
-
-	let container;
-	if (InputWindow.contains(this)) {
-		container = InputWindow.className;
-	} else if (AvailableItemsWindow.contains(this)) {
-		container = AvailableItemsWindow.className;
-	} else {
-		container = OutputWindow.className;
-	}
+	const container = windowKey(this);
 
 	const img = new Image();
 	const bgImage = this.firstChild.style.backgroundImage;

@@ -1,7 +1,8 @@
 /**
  * Engine/MapEngine/MemorialDungeon.js
  *
- * Memorial Dungeon (instance) packets
+ * The memorial dungeon (instance) packets, as CGameMode handles them: they
+ * keep the dungeon's state and open, refresh or close its window.
  *
  * This file is part of ROBrowser, (http://www.robrowser.com/).
  */
@@ -10,86 +11,121 @@ import DB from 'DB/DBManager.js';
 import Network from 'Network/NetworkManager.js';
 import PACKET from 'Network/PacketStructure.js';
 import ChatBox from 'UI/Components/ChatBox/ChatBox.js';
-import MemorialDungeon from 'UI/Components/MemorialDungeon/MemorialDungeon.js';
+import MemorialDungeon, { MEMORIAL_STATE } from 'UI/Components/MemorialDungeon/MemorialDungeon.js';
 
 /**
- * rAthena sends this position to tell the instance left the queue
+ * Client message ids (MSGSTRINGID.h)
  */
-const PRIORITY_CANCELED = 0xffff;
+const MSI = {
+	CANCEL: ['MSI_MEMORIAL_DUN_CANCEL', 1345],
+	LIVE_TIME_OUT: ['MSI_MEMORIAL_DUN_LIVE_TIME_OUT', 1346],
+	ENTER_TIME_OUT: ['MSI_MEMORIAL_DUN_ENTER_TIME_OUT', 1347],
+	DESTROY_REQUEST: ['MSI_MEMORIAL_DUN_DESTROY_REQUEST', 1348]
+};
 
 /**
- * ZC_MEMORIALDUNGEON_NOTIFY types (rAthena e_instance_notify) and their messages
+ * ZC_MEMORIALDUNGEON_NOTIFY types (GameModeEnums.h)
  */
 const NOTIFY = {
-	INFO: 0,
-	DESTROY_LIVE_TIMEOUT: 1,
-	DESTROY_ENTER_TIMEOUT: 2,
-	DESTROY_USER_REQUEST: 3,
-	CREATE_FAIL: 4
-};
-
-const NOTIFY_MSG = {
-	[NOTIFY.DESTROY_LIVE_TIMEOUT]: 1346, // The Memorial Dungeon duration expired; it has been destroyed.
-	[NOTIFY.DESTROY_ENTER_TIMEOUT]: 1347, // The Memorial Dungeon's entry time limit expired; it has been destroyed.
-	[NOTIFY.DESTROY_USER_REQUEST]: 1348, // The Memorial Dungeon has been removed.
-	[NOTIFY.CREATE_FAIL]: 1333 // Failed to create Memorial Dungeon %s. Please try again.
+	NOTIFY: 0,
+	LIVE_TIMEOUT: 1,
+	ENTER_TIMEOUT: 2,
+	DESTROY_REQUEST: 3
 };
 
 /**
- * Instance queued
+ * UIM_PUSHINTOCHATHISTORY with 0x64FFFF
+ */
+function notice([name, id]) {
+	ChatBox.addText(DB.getClientMessage(name, id, ''), null, ChatBox.FILTER.PUBLIC_LOG, '#FFFF64');
+}
+
+function refresh() {
+	if (MemorialDungeon.ensure()) {
+		MemorialDungeon.refresh();
+	}
+}
+
+/**
+ * CGameMode::ReceiveMemorialDungeonSubscriptionInfo: queued
  *
  * @param {object} pkt - PACKET.ZC.MEMORIALDUNGEON_SUBSCRIPTION_INFO
  */
-function onSubscriptionInfo(pkt) {
-	MemorialDungeon.setStandby(pkt.MemorialDungeonName, pkt.PriorityOrderNum);
+export function onSubscriptionInfo(pkt) {
+	const info = MemorialDungeon.info;
+	info.name = pkt.MemorialDungeonName;
+	info.queue = pkt.PriorityOrderNum;
+	info.state = MEMORIAL_STATE.WAITING;
+	refresh();
 }
 
 /**
- * Queue position changed, or the instance left the queue
+ * CGameMode::ReceiveMemorialDungeonSubscriptionNotify: a new place in the
+ * queue, or the reservation cancelled (below 0)
  *
  * @param {object} pkt - PACKET.ZC.MEMORIALDUNGEON_SUBSCRIPTION_NOTIFY
  */
-function onSubscriptionNotify(pkt) {
-	if ((pkt.PriorityOrderNum & 0xffff) === PRIORITY_CANCELED) {
-		if (MemorialDungeon.getData()) {
-			ChatBox.addText(DB.getMessage(1345), ChatBox.TYPE.INFO, ChatBox.FILTER.PUBLIC_LOG); // reservation canceled
-		}
-		MemorialDungeon.clear();
+export function onSubscriptionNotify(pkt) {
+	const info = MemorialDungeon.info;
+	info.queue = pkt.PriorityOrderNum;
+	if (!MemorialDungeon.ensure()) {
 		return;
 	}
-	MemorialDungeon.setPriority(pkt.PriorityOrderNum);
+	if (pkt.PriorityOrderNum > -1) {
+		info.state = MEMORIAL_STATE.WAITING;
+		MemorialDungeon.refresh();
+		return;
+	}
+	MemorialDungeon.close();
+	notice(MSI.CANCEL);
 }
 
 /**
- * Instance created or (re)entered; also sent on every map load
+ * CGameMode::ReceiveMemorialDungeonInfo: ready to enter until the entry
+ * deadline, or running until it is destroyed
  *
  * @param {object} pkt - PACKET.ZC.MEMORIALDUNGEON_INFO
  */
-function onInfo(pkt) {
-	MemorialDungeon.setInfo(pkt.MemorialDungeonName, pkt.DestroyDate, pkt.EnterTimeOutDate);
+export function onInfo(pkt) {
+	const info = MemorialDungeon.info;
+	info.name = pkt.MemorialDungeonName;
+	info.destroyTime = pkt.DestroyDate;
+	info.enterLimitTime = pkt.EnterTimeOutDate;
+	const previous = info.state;
+	info.state = pkt.EnterTimeOutDate ? MEMORIAL_STATE.READY : MEMORIAL_STATE.IN_PROGRESS;
+	if (info.state !== previous || previous !== MEMORIAL_STATE.IN_PROGRESS || MemorialDungeon.windowOpen) {
+		refresh();
+	}
 }
 
 /**
- * Entry limit changed, or the instance is gone
+ * CGameMode::ReceiveMemorialDungeonNotify: a new entry deadline, or the end
+ * of the dungeon
  *
  * @param {object} pkt - PACKET.ZC.MEMORIALDUNGEON_NOTIFY
  */
-function onNotify(pkt) {
-	if (pkt.Type === NOTIFY.INFO) {
-		MemorialDungeon.setEnterDate(pkt.EnterLimitDate);
+export function onNotify(pkt) {
+	const info = MemorialDungeon.info;
+	const previous = info.state;
+	const time = pkt.EnterLimitDate;
+	info.enterLimitTime = time;
+	info.state = time ? MEMORIAL_STATE.READY : MEMORIAL_STATE.IN_PROGRESS;
+
+	if (pkt.Type === NOTIFY.NOTIFY) {
+		if (previous !== info.state || time || MemorialDungeon.windowOpen) {
+			refresh();
+		}
 		return;
 	}
 
-	const data = MemorialDungeon.getData();
-	const msg = NOTIFY_MSG[pkt.Type];
-	if (msg) {
-		ChatBox.addText(
-			DB.getMessage(msg).replace('%s', data ? data.name : ''),
-			ChatBox.TYPE.INFO,
-			ChatBox.FILTER.PUBLIC_LOG
-		);
+	MemorialDungeon.close();
+	if (pkt.Type === NOTIFY.LIVE_TIMEOUT) {
+		notice(MSI.LIVE_TIME_OUT);
+	} else if (pkt.Type === NOTIFY.ENTER_TIMEOUT) {
+		notice(MSI.ENTER_TIME_OUT);
+	} else if (pkt.Type === NOTIFY.DESTROY_REQUEST) {
+		notice(MSI.DESTROY_REQUEST);
 	}
-	MemorialDungeon.clear();
 }
 
 /**
