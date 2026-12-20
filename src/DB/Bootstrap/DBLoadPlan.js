@@ -227,14 +227,21 @@ export function createDBLoadPlan(DB, context) {
 		if (PACKETVER.value >= 20230302) {
 			loadCSV('data/msgstringtable.csv', MsgStringTable, 0, 1, onLoad(), MsgStringNames);
 		} else {
+			const onMsgString = onLoad();
+			const readMsgString = (_index, val) => {
+				setMsgStringTable(_index, val);
+			};
 			loadTable(
 				'data/msgstringtable.txt',
 				'#',
 				1,
-				(_index, val) => {
-					setMsgStringTable(_index, val);
-				},
-				onLoad(),
+				readMsgString,
+				// An empty msgstringtable.txt is a miss, not an answer: newer clients
+				// keep the file and put the table under a second name.
+				() =>
+					MsgStringTable.length
+						? onMsgString()
+						: loadTable('data/msgstringtablel.txt', '#', 1, readMsgString, onMsgString, true),
 				true
 			);
 		}

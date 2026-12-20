@@ -7,7 +7,7 @@ import { mergeLoadedTownInfo } from 'DB/Map/MapDatabase.js';
 import PrivateAirship from 'DB/Map/PrivateAirship.js';
 import Client from 'Core/Client.js';
 
-const MAP_LUA_PARSER_VERSION = 1;
+const MAP_LUA_PARSER_VERSION = 2;
 
 export function createMapLoaders(getUserCharpage) {
 	const userStringDecoder = TextEncoding;
@@ -243,7 +243,10 @@ export function createMapLoaders(getUserCharpage) {
 							const ctx = lua.ctx;
 							ctx.AddTownInfo = function AddTownInfo(mapName, name, X, Y, TYPE) {
 								mapName = userStringDecoder.decode(mapName);
-								towns[mapName] = [];
+								// Every service of a town, not only the last one listed
+								if (!towns[mapName]) {
+									towns[mapName] = [];
+								}
 								towns[mapName].push({
 									Name: userStringDecoder.decode(name, userCharpage),
 									X: X,

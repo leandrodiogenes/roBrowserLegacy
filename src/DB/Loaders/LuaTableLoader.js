@@ -1,3 +1,4 @@
+import LenientEnums from 'DB/LenientEnums.js';
 import Client from 'Core/Client.js';
 import TextEncoding from 'Utils/CodepageManager.js';
 import { lua } from 'DB/Loaders/LuaRuntime.js';
@@ -59,11 +60,25 @@ export function createLuaTableLoaders(getUserCharpage, grfCharpage) {
 									try {
 										instance.mountFile(id_filename, idBuffer);
 										idMounted = true;
-										await instance.doFile(id_filename);
+										// An entry naming something the id file's lists lack is left
+										// out, not the whole table (LenientEnums).
+										const lenient = LenientEnums.mark(instance);
+										try {
+											await instance.doFile(id_filename);
+										} catch (error) {
+											LenientEnums.finish(instance, lenient, id_filename);
+											throw error;
+										}
+										LenientEnums.defined(instance, lenient);
 
 										instance.mountFile(value_table_filename, valBuffer);
 										valueMounted = true;
-										await instance.doFile(value_table_filename);
+										LenientEnums.begin(instance, lenient);
+										try {
+											await instance.doFile(value_table_filename);
+										} finally {
+											LenientEnums.finish(instance, lenient, value_table_filename);
+										}
 
 										const table = {};
 										const ctx = instance.ctx;

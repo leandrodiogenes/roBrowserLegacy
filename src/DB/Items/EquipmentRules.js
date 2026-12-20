@@ -1,3 +1,4 @@
+import ShieldJobTable from 'DB/Jobs/ShieldJobTable.js';
 import JobId from 'DB/Jobs/JobConst.js';
 import WeaponType from 'DB/Items/WeaponType.js';
 import { getWeaponType, getAttackSlice } from 'DB/Items/WeaponQueries.js';
@@ -1043,7 +1044,8 @@ export function createEquipmentRules(DB, SexTable) {
 				return null;
 			}
 
-			const baseClass = WeaponJobTable[job] || WeaponJobTable[0];
+			// A mounted rider's shield is drawn from the job it mounted from
+			const baseClass = ShieldJobTable[job] || ShieldJobTable[0];
 			const viewId = DB.getShieldViewID(id);
 
 			// The original client first tries an item-specific sprite when that job
@@ -1102,7 +1104,12 @@ export function createEquipmentRules(DB, SexTable) {
 
 			const baseClass = WeaponJobTable[job] || WeaponJobTable[0];
 
-			id = DB.getWeaponType(id);
+			// A look id that weapontable.lub names is drawn under that name. The
+			// official ones are all below WeaponType.MAX, which getWeaponType passes
+			// through; a mod's own look needs a higher id, which getWeaponType would
+			// turn into its base weapon type, so the mod's sprite was never asked for.
+			// Attack motions still come from the base type (getWeaponType(id, true)).
+			id = id >= WeaponType.MAX && WeaponTable[id] !== undefined ? id : DB.getWeaponType(id);
 			if (DB.getWeaponType(id, true) === WeaponType.KNUKLE && PRIEST_KNUCKLE_INCOMPATIBLE_JOBS.has(job)) {
 				return null;
 			}

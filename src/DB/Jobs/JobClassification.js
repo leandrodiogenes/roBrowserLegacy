@@ -304,6 +304,8 @@ export function getJobClass(job) {
 		case JobId.GUNSLINGER:
 		case JobId.NINJA:
 		case JobId.TAEKWON:
+		case JobId.DRUID:
+		case JobId.DRUID_B:
 			return 'Expanded_First_Class';
 
 		case JobId.NOVICE_H:
@@ -340,6 +342,8 @@ export function getJobClass(job) {
 		case JobId.KAGEROU:
 		case JobId.OBORO:
 		case JobId.REBELLION:
+		case JobId.KARNOS:
+		case JobId.KARNOS_B:
 			return 'Expanded_Second_Class';
 
 		case JobId.RUNE_KNIGHT:
@@ -405,6 +409,7 @@ export function getJobClass(job) {
 		case JobId.HYPER_NOVICE:
 		case JobId.SPIRIT_HANDLER:
 		case JobId.SKY_EMPEROR2:
+		case JobId.ALITEA:
 			return 'Fourth_Class';
 
 		default:

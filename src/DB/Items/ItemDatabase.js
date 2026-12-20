@@ -1,3 +1,4 @@
+import { escapeHtml } from 'Utils/HtmlHelper.js';
 import TextEncoding from 'Utils/CodepageManager.js';
 import { lua } from 'DB/Loaders/LuaRuntime.js';
 import ParsedTableCache from 'DB/Loaders/ParsedTableCache.js';
@@ -5,30 +6,53 @@ import ItemTable from 'DB/Items/ItemTable.js';
 import RandomOption from 'DB/Items/ItemRandomOptionTable.js';
 import Client from 'Core/Client.js';
 
-const ITEM_INFO_PARSER_VERSION = 13;
+const ITEM_INFO_PARSER_VERSION = 14;
 
 function buildMainItemLua(allowMissingTbl) {
 	const missingTblAction = allowMissingTbl ? 'return true, "direct"' : 'error("tbl not defined")';
 	return `
+	function item_is_described(DESC)
+		if type(DESC) ~= "table" then
+			return false
+		end
+		if type(DESC.identifiedDescriptionName) == "table" and #DESC.identifiedDescriptionName > 0 then
+			return true
+		end
+		-- an item with a name and no description (a mod's) is still an item
+		return type(DESC.identifiedDisplayName) == "string" and DESC.identifiedDisplayName ~= ""
+	end
 	function main_item()
-		if type(tbl) ~= "table" then
+		-- tbl_custom and tbl_override are the custom item tables official clients and
+		-- translations write (itemInfo_C.lua). An override is read first so it wins
+		-- over the entry it replaces.
+		local sources = { tbl_override, tbl, tbl_custom }
+		local any = false
+		for s = 1, 3 do
+			if type(sources[s]) == "table" and next(sources[s]) ~= nil then
+				any = true
+			end
+		end
+		if not any then
 			${missingTblAction}
 		end
 		local _fileProcessed = {}
-		for ItemID, DESC in pairs(tbl) do
-			if not _roItemInfoProcessed[ItemID] and not _fileProcessed[ItemID] and DESC.identifiedDescriptionName and #DESC.identifiedDescriptionName > 0 then
+		for s = 1, 3 do
+		local source = sources[s]
+		if type(source) == "table" then
+		for ItemID, DESC in pairs(source) do
+			if not _roItemInfoProcessed[ItemID] and not _fileProcessed[ItemID] and item_is_described(DESC) then
 				_fileProcessed[ItemID] = true
-				result, msg = AddItem(ItemID, DESC.unidentifiedDisplayName, DESC.unidentifiedResourceName, DESC.identifiedDisplayName, DESC.identifiedResourceName, DESC.slotCount, DESC.ClassNum)
+				result, msg = AddItem(ItemID, DESC.unidentifiedDisplayName or "", DESC.unidentifiedResourceName or "", DESC.identifiedDisplayName or "", DESC.identifiedResourceName or "", DESC.slotCount, DESC.ClassNum)
 				if not result then
 					error(msg or "AddItem failed")
 				end
-				for k, v in pairs(DESC.unidentifiedDescriptionName) do
+				for k, v in pairs(DESC.unidentifiedDescriptionName or {}) do
 					result, msg = AddItemUnidentifiedDesc(ItemID, v)
 					if not result then
 						error(msg or "AddItemUnidentifiedDesc failed")
 					end
 				end
-				for k, v in pairs(DESC.identifiedDescriptionName) do
+				for k, v in pairs(DESC.identifiedDescriptionName or {}) do
 					result, msg = AddItemIdentifiedDesc(ItemID, v)
 					if not result then
 						error(msg or "AddItemIdentifiedDesc failed")
@@ -53,6 +77,8 @@ function buildMainItemLua(allowMissingTbl) {
 					end
 				end
 			end
+		end
+		end
 		end
 		for ItemID, _ in pairs(_fileProcessed) do
 			_roItemInfoProcessed[ItemID] = true
@@ -212,7 +238,14 @@ export function createItemDatabase(DB, getUserCharpage, MsgStringTable) {
 		])
 			clearTable(table);
 	}
-	function bindItemInfoLuaContext(ctx, stagingState, userCharpage, committedItems = null) {
+	function bindItemInfoLuaContext(ctx, stagingState, userCharpage, committedItems = null, utf8 = false) {
+		// A table saved as UTF-8 -- what a text editor writes -- rather than in the
+		// client's codepage (isUtf8Table): its text read as UTF-8, its resource names
+		// put back into the bytes the client's files are named with.
+		const displayText = bytes =>
+			utf8 ? userStringDecoder.decode(bytes, 'utf-8') : userStringDecoder.decode(bytes, userCharpage);
+		const resourceText = bytes =>
+			utf8 ? userStringDecoder.decode(utf8ResourceBytes(bytes)) : userStringDecoder.decode(bytes);
 		// First-file-wins precedence: metadata callbacks targeting an item already committed by
 		// an earlier file in a customItemInfo list are skipped without aborting the current file.
 		// All callbacks read `stagingState.current` dynamically so Lua helpers that cache callback
@@ -244,10 +277,10 @@ export function createItemDatabase(DB, getUserCharpage, MsgStringTable) {
 					throw new Error('Item registration callback called outside active parse');
 				}
 				targetItems[ItemID] = {
-					unidentifiedDisplayName: userStringDecoder.decode(unidentifiedDisplayName, userCharpage),
-					unidentifiedResourceName: userStringDecoder.decode(unidentifiedResourceName),
-					identifiedDisplayName: userStringDecoder.decode(identifiedDisplayName, userCharpage),
-					identifiedResourceName: userStringDecoder.decode(identifiedResourceName),
+					unidentifiedDisplayName: displayText(unidentifiedDisplayName),
+					unidentifiedResourceName: resourceText(unidentifiedResourceName),
+					identifiedDisplayName: displayText(identifiedDisplayName),
+					identifiedResourceName: resourceText(identifiedResourceName),
 					unidentifiedDescriptionName: [],
 					identifiedDescriptionName: [],
 					EffectID: null,
@@ -261,14 +294,14 @@ export function createItemDatabase(DB, getUserCharpage, MsgStringTable) {
 			AddItemUnidentifiedDesc: (ItemID, v) => {
 				const item = getMutableItem(ItemID);
 				if (item) {
-					item.unidentifiedDescriptionName.push(userStringDecoder.decode(v, userCharpage));
+					item.unidentifiedDescriptionName.push(displayText(v));
 				}
 				return 1;
 			},
 			AddItemIdentifiedDesc: (ItemID, v) => {
 				const item = getMutableItem(ItemID);
 				if (item) {
-					item.identifiedDescriptionName.push(userStringDecoder.decode(v, userCharpage));
+					item.identifiedDescriptionName.push(displayText(v));
 				}
 				return 1;
 			},
@@ -351,13 +384,14 @@ export function createItemDatabase(DB, getUserCharpage, MsgStringTable) {
 							const fileItems = {};
 							const stagingState = { current: fileItems };
 							// get context, a proxy. It will be used to interact with lua conveniently
-							bindItemInfoLuaContext(lua.ctx, stagingState, userCharpage);
+							bindItemInfoLuaContext(lua.ctx, stagingState, userCharpage, null, isUtf8Table(buffer));
 
 							let mounted = false;
 							try {
-								// Clear any stale global tbl left by a previous Lua file
+								// Clear any stale global tbl left by a previous Lua file. Empty rather
+								// than nil, so a file that writes `tbl[30000] = {...}` still works.
 								try {
-									lua.doStringSync('tbl = nil; _roItemInfoProcessed = {}');
+									lua.doStringSync('tbl = {}; tbl_custom = {}; tbl_override = {}; _roItemInfoProcessed = {}');
 								} catch (_e) {
 									// ignore pre-cleanup error
 								}
@@ -1513,7 +1547,8 @@ export function createItemDatabase(DB, getUserCharpage, MsgStringTable) {
 						const GID = (item.slot.card4 << 16) + item.slot.card3;
 						name = '<font color="red" class="owner-' + GID + '">Unknown</font>';
 						if (DB.CNameTable[GID] && DB.CNameTable[GID] !== 'Unknown') {
-							name = '<font color="#87cefa" class="owner-' + GID + '">' + DB.CNameTable[GID] + '</font>';
+							name =
+								'<font color="#87cefa" class="owner-' + GID + '">' + escapeHtml(DB.CNameTable[GID]) + '</font>';
 						} else {
 							DB.UpdateOwnerName[GID] = function (pkt) {
 								delete DB.UpdateOwnerName[pkt.GID];
@@ -1733,4 +1768,48 @@ export function createItemDatabase(DB, getUserCharpage, MsgStringTable) {
 		loadItemReformFile,
 		loadEnchantListFile
 	};
+}
+
+/**
+ * Whether an item table is UTF-8 text with something beyond ASCII in it.
+ * Decided once for the whole file: a table in the codepage almost never
+ * survives strict UTF-8 decoding, while one short string easily could.
+ *
+ * @param {Uint8Array} bytes
+ * @returns {boolean}
+ */
+function isUtf8Table(bytes) {
+	if (!bytes || !bytes.some(b => b > 0x7f)) {
+		return false;
+	}
+	try {
+		new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+		return true;
+	} catch (_e) {
+		return false;
+	}
+}
+
+/**
+ * The bytes a resource name from a UTF-8 item table stands for.
+ *
+ * Resource names become file paths, and the client's files are named in its
+ * codepage read one byte to a character. So Hangul is put back into CP949, and
+ * a character below U+0100 -- a name already spelled the way paths appear on
+ * disk -- is the byte it already represents.
+ *
+ * @param {Uint8Array} bytes - UTF-8 encoded resource name
+ * @returns {Uint8Array}
+ */
+function utf8ResourceBytes(bytes) {
+	const out = [];
+	for (const ch of TextEncoding.decode(bytes, 'utf-8')) {
+		const code = ch.codePointAt(0);
+		if (code < 0x100) {
+			out.push(code);
+		} else {
+			out.push(...TextEncoding.encode(ch, 'windows-949'));
+		}
+	}
+	return Uint8Array.from(out);
 }

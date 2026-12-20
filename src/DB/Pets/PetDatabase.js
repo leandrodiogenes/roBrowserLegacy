@@ -1,3 +1,4 @@
+import LenientEnums from 'DB/LenientEnums.js';
 import TextEncoding from 'Utils/CodepageManager.js';
 import { lua } from 'DB/Loaders/LuaRuntime.js';
 import ParsedTableCache from 'DB/Loaders/ParsedTableCache.js';
@@ -193,7 +194,13 @@ export function loadPetEvolution(filename, callback, onEnd) {
 
 						try {
 							lua.mountFile(filename, buffer);
-							await lua.doFile(filename);
+							// Its pets are keyed by npcidentity.lub's jobtbl (LenientEnums).
+							const lenient = LenientEnums.begin(lua, null, ['jobtbl']);
+							try {
+								await lua.doFile(filename);
+							} finally {
+								LenientEnums.finish(lua, lenient, filename);
+							}
 							lua.doStringSync('main()');
 						} finally {
 							lua.unmountFile(filename);
