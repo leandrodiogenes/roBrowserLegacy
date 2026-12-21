@@ -16,6 +16,8 @@ import GraphicsSettings from 'Preferences/Graphics.js';
 import CameraPreferences from 'Preferences/Camera.js';
 import MapPreferences from 'Preferences/Map.js';
 import Renderer from 'Renderer/Renderer.js';
+import EntityManager from 'Renderer/EntityManager.js';
+import { crispNames } from 'Renderer/Entity/EntityDisplay.js';
 import UIManager from 'UI/UIManager.js';
 import GUIComponent from 'UI/GUIComponent.js';
 import htmlText from './GraphicsOption.html?raw';
@@ -119,6 +121,9 @@ GraphicsOption.init = function init() {
 	bindChange('.occluderFadeOpacity', onUpdateOccluderFadeOpacity);
 	bindChange('.occluderFadeRadius', onUpdateOccluderFadeRadius);
 
+	// How names are drawn
+	bindChange('.nameFont', onUpdateNameFont);
+
 	// How far the camera zooms out
 	bindChange('.cameraMaxDistance', onUpdateCameraMaxDistance);
 	root.querySelector('.cameraMaxDistance')?.addEventListener('input', function () {
@@ -141,6 +146,7 @@ GraphicsOption.onAppend = function onAppend() {
 	root.querySelector('.screensize').value = GraphicsSettings.screensize;
 	root.querySelector('.cursor-option').checked = GraphicsSettings.cursor;
 	root.querySelector('.footprintmine').checked = MapPreferences.footprintmine;
+	root.querySelector('.nameFont').value = crispNames() ? 'crisp' : 'smooth';
 	root.querySelector('.fpslimit').value = GraphicsSettings.fpslimit;
 	root.querySelector('.fps').checked = FPS._host ? FPS._host.style.display !== 'none' : false;
 	root.querySelector('.pixel-perfect').checked = GraphicsSettings.pixelPerfectSprites;
@@ -272,6 +278,15 @@ function onUpdateBloomIntensity() {
 function onUpdateSmoothLight() {
 	MapPreferences.smoothlight = parseInt(this.value, 10) || 0;
 	MapPreferences.save();
+}
+
+/**
+ * Names: crisp, as the client draws them, or smooth. The names already on screen are drawn again.
+ */
+function onUpdateNameFont() {
+	GraphicsSettings.nameFont = this.value === 'smooth' ? 'smooth' : 'crisp';
+	GraphicsSettings.save();
+	EntityManager.forEach(entity => entity.display?.refresh(entity));
 }
 
 /**

@@ -15,6 +15,7 @@ import EntityOverlay from 'Renderer/Entity/EntityOverlay.js';
 import Session from 'Engine/SessionStorage.js';
 import Mouse from 'Controls/MouseEventHandler.js';
 import Configs from 'Core/Configs.js';
+import GraphicsSettings from 'Preferences/Graphics.js';
 
 /**
  * Global methods
@@ -49,10 +50,14 @@ function multiShadow(ctx, text, x, y, offsetX, offsetY, blur) {
 	ctx.fillText(text, x, y);
 }
 
-// The client's outlined text (UIWindow::DrawOutlinedText): the text in the outline colour one pixel left, right,
-// up and down, then in its colour, all with a GDI font made NONANTIALIASED_QUALITY (FontEntry::CreateSystemFont).
-// The canvas only draws smoothed text, so the glyphs are taken back to one bit (half coverage) first.
-const CRISP_THRESHOLD = 160;
+// The client's outlined text (UIWindow::DrawOutlinedText): the text in the outline colour around it, then in its
+// colour, all with a GDI font made NONANTIALIASED_QUALITY (FontEntry::CreateSystemFont).
+// The canvas only draws smoothed text, so the glyphs are taken back to one bit first. GDI's hinting keeps every
+// stem of a 12px Arial a whole pixel wide; cutting the canvas's coverage at 160 lost the thin ones ("l", "e", the
+// bowls of "o" and "a"), so the cut is lower (bold keeps it: its stems are wide enough). The outline takes the diagonals too: with only left, right, up and
+// down, the corners of each letter were left open and the light ground showed through them.
+const CRISP_THRESHOLD = 110;
+const CRISP_THRESHOLD_BOLD = 160;
 const _crispCanvas = document.createElement('canvas');
 const _crispCtx = _crispCanvas.getContext('2d', { willReadFrequently: true });
 const _colorCtx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
@@ -119,8 +124,9 @@ export function drawCrispOutlinedText(ctx, text, x, y, color, outline) {
 	}
 	const coverage = _crispCtx.getImageData(0, 0, w, h).data;
 	const glyph = new Uint8Array(w * h);
+	const cut = ctx.font.includes('bold') ? CRISP_THRESHOLD_BOLD : CRISP_THRESHOLD;
 	for (let i = 0; i < glyph.length; ++i) {
-		glyph[i] = coverage[i * 4 + 3] >= CRISP_THRESHOLD ? 1 : 0;
+		glyph[i] = coverage[i * 4 + 3] >= cut ? 1 : 0;
 	}
 	const fill = cssColor(color);
 	const edge = cssColor(outline);
@@ -132,12 +138,7 @@ export function drawCrispOutlinedText(ctx, text, x, y, color, outline) {
 			let c = null;
 			if (glyph[i]) {
 				c = fill;
-			} else if (
-				(px > 0 && glyph[i - 1]) ||
-				(px < w - 1 && glyph[i + 1]) ||
-				(py > 0 && glyph[i - w]) ||
-				(py < h - 1 && glyph[i + w])
-			) {
+			} else if (touchesGlyph(glyph, w, h, px, py)) {
 				c = edge;
 			}
 			if (c) {
@@ -150,6 +151,42 @@ export function drawCrispOutlinedText(ctx, text, x, y, color, outline) {
 	}
 	_crispCtx.putImageData(image, 0, 0);
 	ctx.drawImage(_crispCanvas, Math.round(x) - pad, Math.round(y) - pad);
+}
+
+/**
+ * @param {Uint8Array} glyph one bit per pixel
+ * @param {number} w
+ * @param {number} h
+ * @param {number} px
+ * @param {number} py
+ * @returns {boolean} one of the eight pixels around (px, py) is part of a letter
+ */
+function touchesGlyph(glyph, w, h, px, py) {
+	for (let dy = -1; dy <= 1; ++dy) {
+		const y = py + dy;
+		if (y < 0 || y >= h) {
+			continue;
+		}
+		for (let dx = -1; dx <= 1; ++dx) {
+			const x = px + dx;
+			if ((dx || dy) && x >= 0 && x < w && glyph[x + y * w]) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/**
+ * @returns {boolean} names are drawn crisp, as the client does: Graphics Settings > Names, or, until the player
+ * picks one there, the `ClientFonts` config (on by default)
+ */
+export function crispNames() {
+	const pick = GraphicsSettings.nameFont;
+	if (pick === 'crisp' || pick === 'smooth') {
+		return pick === 'crisp';
+	}
+	return !!Configs.get('ClientFonts', true);
 }
 
 /**
@@ -477,8 +514,8 @@ class Display {
 		ctx.font = fontBold2 + fontSize + 'px Arial';
 		ctx.textBaseline = 'top';
 
-		// The client's crisp outlined text (`ClientFonts`, on by default)
-		if (Configs.get('ClientFonts', true)) {
+		// The client's crisp outlined text (Graphics Settings > Names, or `ClientFonts`, on by default)
+		if (crispNames()) {
 			drawCrispOutlinedText(ctx, lines[0], start_x, paddingTop, color, 'black');
 			drawCrispOutlinedText(ctx, lines[1], start_x, fontSize * 1.2 + paddingTop, color, 'black');
 		}

@@ -82,7 +82,14 @@ const defaultGraphicsSettings = {
 	 */
 	occluderFade: 'off',
 	occluderFadeOpacity: 0.25,
-	occluderFadeRadius: 5.0
+	occluderFadeRadius: 5.0,
+
+	/**
+	 * How names over characters, monsters and NPCs are drawn:
+	 * 'crisp' as the client does, 'smooth' with the browser's antialiasing,
+	 * 'default' the `ClientFonts` config (crisp unless it is off)
+	 */
+	nameFont: 'default'
 };
 
 /**
