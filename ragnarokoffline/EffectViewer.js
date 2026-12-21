@@ -84054,7 +84054,13 @@ var init_Graphics = __esmMin((() => {
 		*/
 		occluderFade: "off",
 		occluderFadeOpacity: .25,
-		occluderFadeRadius: 5
+		occluderFadeRadius: 5,
+		/**
+		* How names over characters, monsters and NPCs are drawn:
+		* 'crisp' as the client does, 'smooth' with the browser's antialiasing,
+		* 'default' the `ClientFonts` config (crisp unless it is off)
+		*/
+		nameFont: "default"
 	};
 	cleanDefaults = JSON.parse(JSON.stringify(defaultGraphicsSettings));
 	GraphicsSettings = Preferences.get("Graphics", defaultGraphicsSettings, 1.1);
@@ -241050,10 +241056,455 @@ var init_Context = __esmMin((() => {
 		}
 	};
 }));
+// src/Renderer/Entity/EntityOverlay.js
+var EntityOverlay;
+var init_EntityOverlay = __esmMin((() => {
+	EntityOverlay = class {
+		/**
+		* @var {HTMLElement} the layer, created on first use
+		*/
+		static layer = null;
+		/**
+		* Get the layer, appending it to the document if needed
+		*
+		* @return {HTMLElement} layer
+		*/
+		static getLayer() {
+			if (!this.layer) {
+				this.layer = document.createElement("div");
+				this.layer.className = "entity-overlay";
+				Object.assign(this.layer.style, {
+					position: "fixed",
+					top: "0px",
+					left: "0px",
+					width: "100%",
+					height: "100%",
+					overflow: "hidden",
+					pointerEvents: "none",
+					zIndex: "2"
+				});
+			}
+			if (!this.layer.parentNode) document.body.appendChild(this.layer);
+			return this.layer;
+		}
+		/**
+		* Add an overlay to the layer
+		*
+		* @param {HTMLElement} element
+		*/
+		static append(element) {
+			const layer = this.getLayer();
+			if (element.parentNode !== layer) layer.appendChild(element);
+		}
+	};
+}));
+// src/Renderer/Entity/EntityDisplay.js
+function multiShadow(ctx, text, x, y, offsetX, offsetY, blur) {
+	ctx.textBaseline = "top";
+	ctx.lineWidth = 1;
+	ctx.shadowColor = "#000";
+	ctx.shadowBlur = blur;
+	ctx.shadowOffsetX = offsetX;
+	ctx.shadowOffsetY = offsetY;
+	ctx.fillStyle = "black";
+	ctx.fillText(text, x, y);
+}
+function cssColor(color) {
+	const cached = _colorCache.get(color);
+	if (cached) return cached;
+	_colorCtx.clearRect(0, 0, 1, 1);
+	_colorCtx.fillStyle = color;
+	_colorCtx.fillRect(0, 0, 1, 1);
+	const rgba = new Uint8ClampedArray(_colorCtx.getImageData(0, 0, 1, 1).data);
+	_colorCache.set(color, rgba);
+	return rgba;
+}
+/**
+* @param {string} text
+* @returns {string[]} the text's grapheme clusters (its code points where Intl.Segmenter is missing)
+*/
+function graphemes(text) {
+	if (!_segmenter) return Array.from(text);
+	return Array.from(_segmenter.segment(text), (part) => part.segment);
+}
+/**
+* @param {CanvasRenderingContext2D} ctx target, its font set
+* @param {string} text
+* @param {number} x left
+* @param {number} y top
+* @param {string} color
+* @param {string} outline
+*/
+function drawCrispOutlinedText(ctx, text, x, y, color, outline) {
+	if (!text) return;
+	const pad = 2;
+	_crispCtx.font = ctx.font;
+	const size = parseFloat((/(\d+(?:\.\d+)?)px/.exec(ctx.font) || [0, 12])[1]);
+	const chars = graphemes(text);
+	const advances = chars.map((ch) => Math.round(_crispCtx.measureText(ch).width));
+	const w = advances.reduce((a, b) => a + b, 0) + 4;
+	const h = Math.ceil(size * 1.4) + 4;
+	_crispCanvas.width = w;
+	_crispCanvas.height = h;
+	_crispCtx.font = ctx.font;
+	_crispCtx.textBaseline = "top";
+	_crispCtx.fillStyle = "#fff";
+	for (let i = 0, pen = pad; i < chars.length; pen += advances[i], ++i) _crispCtx.fillText(chars[i], pen, pad);
+	const coverage = _crispCtx.getImageData(0, 0, w, h).data;
+	const glyph = new Uint8Array(w * h);
+	const cut = ctx.font.includes("bold") ? CRISP_THRESHOLD_BOLD : CRISP_THRESHOLD;
+	for (let i = 0; i < glyph.length; ++i) glyph[i] = coverage[i * 4 + 3] >= cut ? 1 : 0;
+	const fill = cssColor(color);
+	const edge = cssColor(outline);
+	const image = _crispCtx.createImageData(w, h);
+	const out = image.data;
+	for (let py = 0; py < h; ++py) for (let px = 0; px < w; ++px) {
+		const i = px + py * w;
+		let c = null;
+		if (glyph[i]) c = fill;
+		else if (touchesGlyph(glyph, w, h, px, py)) c = edge;
+		if (c) {
+			out[i * 4] = c[0];
+			out[i * 4 + 1] = c[1];
+			out[i * 4 + 2] = c[2];
+			out[i * 4 + 3] = 255;
+		}
+	}
+	_crispCtx.putImageData(image, 0, 0);
+	ctx.drawImage(_crispCanvas, Math.round(x) - pad, Math.round(y) - pad);
+}
+/**
+* @param {Uint8Array} glyph one bit per pixel
+* @param {number} w
+* @param {number} h
+* @param {number} px
+* @param {number} py
+* @returns {boolean} one of the eight pixels around (px, py) is part of a letter
+*/
+function touchesGlyph(glyph, w, h, px, py) {
+	for (let dy = -1; dy <= 1; ++dy) {
+		const y = py + dy;
+		if (y < 0 || y >= h) continue;
+		for (let dx = -1; dx <= 1; ++dx) {
+			const x = px + dx;
+			if ((dx || dy) && x >= 0 && x < w && glyph[x + y * w]) return true;
+		}
+	}
+	return false;
+}
+/**
+* @returns {boolean} names are drawn crisp, as the client does: Graphics Settings > Names, or, until the player
+* picks one there, the `ClientFonts` config (on by default)
+*/
+function crispNames() {
+	const pick = GraphicsSettings.nameFont;
+	if (pick === "crisp" || pick === "smooth") return pick === "crisp";
+	return !!Configs.get("ClientFonts", true);
+}
+/**
+* Export ing
+*/
+function Init$12() {
+	this.display = new Display();
+}
+var vec4$8, _pos$8, _size$8, dpr$1, procCanvas$1, procCtx$1, CRISP_THRESHOLD, CRISP_THRESHOLD_BOLD, _crispCanvas, _crispCtx, _colorCtx, _colorCache, _segmenter, _isUglyShadow, Display;
+var init_EntityDisplay = __esmMin((() => {
+	init_gl_matrix();
+	init_Map();
+	init_EntityOverlay();
+	init_SessionStorage();
+	init_MouseEventHandler();
+	init_Configs();
+	init_Graphics();
+	vec4$8 = gl_matrix_default.vec4;
+	_pos$8 = /* @__PURE__ */ new Float32Array(4);
+	_size$8 = /* @__PURE__ */ new Float32Array(2);
+	dpr$1 = window.devicePixelRatio || 1;
+	procCanvas$1 = document.createElement("canvas");
+	procCtx$1 = procCanvas$1.getContext("2d", { willReadFrequently: true });
+	if (typeof CanvasRenderingContext2D !== "undefined") CanvasRenderingContext2D.prototype.outlineText = function outlineText(txt, x, y) {
+		this.fillText(txt, x - 1, y);
+		this.fillText(txt, x, y - 1);
+		this.fillText(txt, x + 1, y);
+		this.fillText(txt, x, y + 1);
+	};
+	CRISP_THRESHOLD = 110;
+	CRISP_THRESHOLD_BOLD = 160;
+	_crispCanvas = document.createElement("canvas");
+	_crispCtx = _crispCanvas.getContext("2d", { willReadFrequently: true });
+	_colorCtx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+	_colorCache = /* @__PURE__ */ new Map();
+	_segmenter = typeof Intl !== "undefined" && typeof Intl.Segmenter === "function" ? new Intl.Segmenter(void 0, { granularity: "grapheme" }) : null;
+	_isUglyShadow = (function isUglyGPUShadow() {
+		const fontSize = 12 * dpr$1;
+		const text = "Testing";
+		procCtx$1.font = fontSize + "px Arial";
+		const width = procCtx$1.measureText(text).width + 10;
+		const height = fontSize * 3 * 2;
+		procCanvas$1.width = width;
+		procCanvas$1.height = height;
+		procCtx$1.font = fontSize + "px Arial";
+		procCtx$1.textBaseline = "top";
+		multiShadow(procCtx$1, text, 5, 0, 0, -1, 0);
+		multiShadow(procCtx$1, text, 5, 0, 0, 1, 0);
+		multiShadow(procCtx$1, text, 5, 0, -1, 0, 0);
+		multiShadow(procCtx$1, text, 5, 0, 1, 0, 0);
+		procCtx$1.fillStyle = "white";
+		procCtx$1.strokeStyle = "black";
+		procCtx$1.strokeText(text, 5, 0);
+		procCtx$1.fillText(text, 5, 0);
+		const pixels = procCtx$1.getImageData(0, 0, width, height).data;
+		let total = 0;
+		for (let i = 0; i < pixels.length; i += 4) total += (255 - pixels[i]) / 255 * pixels[i + 3];
+		const percent = total / (pixels.length / 4) / 2.55;
+		procCanvas$1.width = procCanvas$1.height = 0;
+		return !window.chrome || percent > 6.15;
+	})();
+	Display = class {
+		constructor() {
+			this.TYPE = {
+				NONE: 0,
+				LOADING: 1,
+				COMPLETE: 2
+			};
+			this.STYLE = {
+				DEFAULT: 0,
+				MOB: 1,
+				NPC: 2,
+				ITEM: 3,
+				ADMIN: 4
+			};
+			this.load = this.TYPE.NONE;
+			this.name = "";
+			this.fakename = "";
+			this.party_name = "";
+			this.guild_name = "";
+			this.guild_rank = "";
+			this.title_name = "";
+			this.unit_title = "";
+			this.emblem = null;
+			this.gifEmblem = null;
+			this.emblemY = 0;
+			this.display = false;
+			this._canvas = null;
+			this._ctx = null;
+			this._dirty = false;
+			this._pendingStyle = this.STYLE.DEFAULT;
+			this._lastX = NaN;
+			this._lastY = NaN;
+			this._lastW = 0;
+			this._lastH = 0;
+		}
+		_ensureCanvas() {
+			if (!this._canvas) {
+				const canvas = document.createElement("canvas");
+				canvas.className = "entity-display";
+				canvas.style.position = "absolute";
+				canvas.style.top = "0px";
+				canvas.style.left = "0px";
+				canvas.style.zIndex = 1;
+				this._canvas = canvas;
+				this._ctx = canvas.getContext("2d");
+			}
+			return this._canvas;
+		}
+		get canvas() {
+			return this._ensureCanvas();
+		}
+		get ctx() {
+			this._ensureCanvas();
+			return this._ctx;
+		}
+		/**
+		* Set emblem image and optional animated canvas (GIF)
+		* @param {Image} image - static emblem image
+		* @param {Canvas|null} animatedCanvas - GIF spritesheet with metadata
+		*/
+		setEmblem(image, animatedCanvas) {
+			this.emblem = image;
+			this.gifEmblem = animatedCanvas || null;
+		}
+		/**
+		* Add GUI to html
+		*/
+		add() {
+			this.display = true;
+			if (this._dirty) this._redraw(this._pendingStyle);
+		}
+		/**
+		* Remove GUI from html
+		*/
+		remove() {
+			if (this._canvas) this._canvas.remove();
+			this.display = false;
+			this._lastX = NaN;
+			this._lastY = NaN;
+		}
+		/**
+		* Clean it (remove informations)
+		*/
+		clean() {
+			this.remove();
+		}
+		/**
+		* Update the display (deferred when not visible to avoid rasterizing off-hover nameplates)
+		* @param {number} style
+		* @see docs/reference/guild/nameplate-emblem.md
+		*/
+		update(style) {
+			style = style || this.STYLE.DEFAULT;
+			this._pendingStyle = style;
+			if (!this.display) {
+				this._dirty = true;
+				return;
+			}
+			this._redraw(style);
+		}
+		/**
+		* Rasterize the nameplate onto its canvas
+		* @param {number} style
+		*/
+		_redraw(style) {
+			this._dirty = false;
+			style = style || this.STYLE.DEFAULT;
+			this._ensureCanvas();
+			const lines = new Array(2);
+			const fontSize = 12 * dpr$1;
+			const ctx = this.ctx;
+			const start_x = ((this.emblem && (style === this.STYLE.DEFAULT || style === this.STYLE.ADMIN || style === this.STYLE.MOB || style === this.STYLE.NPC) ? 26 : 0) + 5) * dpr$1;
+			const paddingTop = 5 * dpr$1;
+			lines[0] = this.fakename ? this.fakename.split("#")[0] : this.name.split("#")[0];
+			lines[1] = "";
+			if (this.party_name.length && (style === this.STYLE.DEFAULT || style === this.STYLE.ADMIN || style === this.STYLE.MOB || style === this.STYLE.NPC)) lines[0] += " (" + this.party_name + ")";
+			if (this.guild_name.length && (style === this.STYLE.DEFAULT || style === this.STYLE.ADMIN || style === this.STYLE.MOB || style === this.STYLE.NPC)) {
+				lines[1] = this.guild_name;
+				if (this.guild_rank.length && Map_default.showname) lines[1] += " [" + this.guild_rank + "]";
+			} else if (this.guild_rank.length && (style === this.STYLE.DEFAULT || style === this.STYLE.ADMIN || style === this.STYLE.MOB || style === this.STYLE.NPC)) lines[1] = this.guild_rank;
+			if (!lines[1].length && this.unit_title.length && (style === this.STYLE.MOB || style === this.STYLE.NPC)) lines[1] = this.unit_title;
+			if (Map_default.showname && this.title_name.length && (style === this.STYLE.DEFAULT || style === this.STYLE.ADMIN || style === this.STYLE.MOB || style === this.STYLE.NPC)) lines[0] = "[" + this.title_name + "] " + lines[0];
+			ctx.font = (Map_default.showname ? "bold " : "") + fontSize + "px Arial";
+			const width = Math.max(ctx.measureText(lines[0]).width, ctx.measureText(lines[1]).width) + start_x + 5 * dpr$1;
+			const height = fontSize * 3 * (lines[1].length ? 2 : 1) + paddingTop;
+			ctx.canvas.width = width;
+			ctx.canvas.height = height;
+			const plateHeight = Math.max((fontSize + 2 * dpr$1) * (lines[1].length ? 2 : 1) + 6 * dpr$1, 24 * dpr$1);
+			this.emblemY = (plateHeight - 24 * dpr$1) / 2 + paddingTop - 4 * dpr$1;
+			if (this.emblem && (style === this.STYLE.DEFAULT || style === this.STYLE.ADMIN || style === this.STYLE.MOB || style === this.STYLE.NPC)) {
+				if (this.gifEmblem) {
+					const fw = this.gifEmblem.frameWidth;
+					const fh = this.gifEmblem.frameHeight;
+					ctx.drawImage(this.gifEmblem, 0, 0, fw, fh, 0, this.emblemY, 24 * dpr$1, 24 * dpr$1);
+				} else ctx.drawImage(this.emblem, 0, this.emblemY, 24 * dpr$1, 24 * dpr$1);
+			}
+			let color = "white";
+			switch (style) {
+				case this.STYLE.MOB:
+					color = "#ffc6c6";
+					break;
+				case this.STYLE.NPC:
+					color = "#94bdf7";
+					break;
+				case this.STYLE.ITEM:
+					color = "#FFEF94";
+					break;
+				case this.STYLE.ADMIN: color = "#ffff00";
+			}
+			ctx.font = (Map_default.showname ? "bold " : "") + fontSize + "px Arial";
+			ctx.textBaseline = "top";
+			if (crispNames()) {
+				drawCrispOutlinedText(ctx, lines[0], start_x, paddingTop, color, "black");
+				drawCrispOutlinedText(ctx, lines[1], start_x, fontSize * 1.2 + paddingTop, color, "black");
+			} else if (!_isUglyShadow) {
+				multiShadow(ctx, lines[0], start_x, paddingTop, 0, -1, 0);
+				multiShadow(ctx, lines[0], start_x, paddingTop, 0, 1, 0);
+				multiShadow(ctx, lines[0], start_x, paddingTop, -1, 0, 0);
+				multiShadow(ctx, lines[0], start_x, paddingTop, 1, 0, 0);
+				multiShadow(ctx, lines[1], start_x, fontSize * 1.2 + paddingTop, 0, -1, 0);
+				multiShadow(ctx, lines[1], start_x, fontSize * 1.2 + paddingTop, 0, 1, 0);
+				multiShadow(ctx, lines[1], start_x, fontSize * 1.2 + paddingTop, -1, 0, 0);
+				multiShadow(ctx, lines[1], start_x, fontSize * 1.2 + paddingTop, 1, 0, 0);
+				ctx.fillStyle = color;
+				ctx.strokeStyle = "black";
+				ctx.strokeText(lines[0], start_x, 0 + paddingTop);
+				ctx.fillText(lines[0], start_x, paddingTop);
+				ctx.strokeText(lines[1], start_x, fontSize * 1.2 + paddingTop);
+				ctx.fillText(lines[1], start_x, fontSize * 1.2 + paddingTop);
+			} else {
+				ctx.translate(.5, .5);
+				ctx.fillStyle = "black";
+				ctx.outlineText(lines[0], start_x, paddingTop);
+				ctx.outlineText(lines[1], start_x, fontSize * 1.2 + paddingTop);
+				ctx.fillStyle = color;
+				ctx.fillText(lines[0], start_x, paddingTop);
+				ctx.fillText(lines[1], start_x, fontSize * 1.2 + paddingTop);
+			}
+		}
+		/**
+		* Refreshes the display (when player uses /showname)
+		*/
+		refresh(entity) {
+			this.update(entity.objecttype === entity.constructor.TYPE_MOB ? entity.display.STYLE.MOB : entity.objecttype === entity.constructor.TYPE_NPC_ABR ? entity.display.STYLE.MOB : entity.objecttype === entity.constructor.TYPE_NPC_BIONIC ? entity.display.STYLE.MOB : entity.objecttype === entity.constructor.TYPE_DISGUISED ? entity.display.STYLE.MOB : entity.objecttype === entity.constructor.TYPE_NPC ? entity.display.STYLE.NPC : entity.objecttype === entity.constructor.TYPE_NPC2 ? entity.display.STYLE.NPC : entity.objecttype === entity.constructor.TYPE_ITEM ? entity.display.STYLE.ITEM : entity.objecttype === entity.constructor.TYPE_PC && SessionStorage_default.showsAdmin(entity, "name") ? entity.display.STYLE.ADMIN : entity.display.STYLE.DEFAULT);
+		}
+		/**
+		* Rendering GUI
+		* @see docs/reference/guild/nameplate-emblem.md
+		*/
+		render(matrix) {
+			if (this._dirty) this._redraw(this._pendingStyle);
+			const canvas = this._ensureCanvas();
+			if (this.gifEmblem) {
+				const now = Date.now();
+				const currentFrameIndex = this.gifEmblem.currentFrame || 0;
+				const frameDelay = this.gifEmblem.frameDelays ? this.gifEmblem.frameDelays[currentFrameIndex] : 100;
+				if (now - this.gifEmblem.lastFrameChange >= frameDelay) {
+					this.gifEmblem.lastFrameChange = now;
+					const fw = this.gifEmblem.frameWidth;
+					const fh = this.gifEmblem.frameHeight;
+					const fpr = this.gifEmblem.framesPerRow || Math.floor(this.gifEmblem.width / fw);
+					const total = this.gifEmblem.frameCount || fpr * Math.floor(this.gifEmblem.height / fh);
+					this.gifEmblem.currentFrame = (this.gifEmblem.currentFrame + 1) % total;
+					const col = this.gifEmblem.currentFrame % fpr;
+					const row = Math.floor(this.gifEmblem.currentFrame / fpr);
+					this._ctx.save();
+					this._ctx.setTransform(1, 0, 0, 1, 0, 0);
+					this._ctx.clearRect(0, this.emblemY, 24 * dpr$1, 24 * dpr$1);
+					this._ctx.restore();
+					this._ctx.drawImage(this.gifEmblem, col * fw, row * fh, fw, fh, 0, this.emblemY, 24 * dpr$1, 24 * dpr$1);
+				}
+			}
+			_pos$8[0] = 0;
+			_pos$8[1] = -.5;
+			_pos$8[2] = 0;
+			_pos$8[3] = 1;
+			_size$8[0] = (Mouse.screen.width || window.innerWidth) * .5;
+			_size$8[1] = (Mouse.screen.height || window.innerHeight) * .5;
+			vec4$8.transformMat4(_pos$8, _pos$8, matrix);
+			const z = _pos$8[3] === 0 ? 1 : 1 / _pos$8[3];
+			const px = _size$8[0] + Math.round(_size$8[0] * (_pos$8[0] * z));
+			const py = _size$8[1] - Math.round(_size$8[1] * (_pos$8[1] * z));
+			const cssW = canvas.width / dpr$1;
+			const cssH = canvas.height / dpr$1;
+			if (cssW !== this._lastW || cssH !== this._lastH) {
+				this._lastW = cssW;
+				this._lastH = cssH;
+				canvas.style.width = cssW + "px";
+				canvas.style.height = cssH + "px";
+			}
+			const x = px - cssW / 2 | 0;
+			const y = py + 13 | 0;
+			if (x !== this._lastX || y !== this._lastY) {
+				this._lastX = x;
+				this._lastY = y;
+				canvas.style.transform = `translate3d(${x}px,${y}px,0)`;
+			}
+			EntityOverlay.append(canvas);
+		}
+	};
+}));
 // src/UI/Components/GraphicsOption/GraphicsOption.html?raw
 var GraphicsOption_default$2;
 var init_GraphicsOption$2 = __esmMin((() => {
-	GraphicsOption_default$2 = "<div id=\"GraphicsOption\">\r\n	<div class=\"titlebar\" data-background=\"basic_interface/titlebar_mid.bmp\">\r\n		<div class=\"left\">\r\n			<button\r\n				class=\"base\"\r\n				data-background=\"basic_interface/sys_base_off.bmp\"\r\n				data-hover=\"basic_interface/sys_base_on.bmp\"\r\n			></button>\r\n			<span class=\"text\" data-text=\"1484\">Graphics Settings</span>\r\n		</div>\r\n		<div class=\"right\">\r\n			<button\r\n				class=\"base close\"\r\n				data-background=\"basic_interface/sys_close_off.bmp\"\r\n				data-hover=\"basic_interface/sys_close_on.bmp\"\r\n			></button>\r\n		</div>\r\n		<div class=\"clear\"></div>\r\n	</div>\r\n\r\n	<div class=\"tabs-container\">\r\n		<div class=\"tabs\">\r\n			<button class=\"tab-button selected\" data-tab=\"basic\">Basic</button>\r\n			<button class=\"tab-button\" data-tab=\"advanced\">Advanced</button>\r\n		</div>\r\n	</div>\r\n\r\n	<div class=\"panel\">\r\n		<div class=\"tab-content selected\" id=\"basic\">\r\n			<table>\r\n				<tr>\r\n					<td>Details</td>\r\n					<td style=\"display: inline-block; width: 260px\">\r\n						<input\r\n							class=\"details\"\r\n							type=\"range\"\r\n							value=\"100\"\r\n							max=\"100\"\r\n							min=\"25\"\r\n							step=\"5\"\r\n							style=\"width: 90%\"\r\n						/>\r\n					</td>\r\n				</tr>\r\n				<tr class=\"resolution\">\r\n					<td>Resolution</td>\r\n					<td>\r\n						<select class=\"screensize\">\r\n							<option value=\"650x480\">640 x 480</option>\r\n							<option value=\"800x600\">800 x 600</option>\r\n							<option value=\"1024x768\">1024 x 768</option>\r\n							<option value=\"1280x800\">1280 x 800</option>\r\n							<option value=\"1400x900\">1400 x 900</option>\r\n							<option value=\"1680x1050\">1680 x 1050</option>\r\n							<option value=\"full\">Full Screen</option>\r\n						</select>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td>Cursor</td>\r\n					<td>\r\n						<label>\r\n							<input class=\"cursor-option\" type=\"checkbox\" />\r\n							Show official cursor\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td>Footprints</td>\r\n					<td>\r\n						<label>\r\n							<input class=\"footprintmine\" type=\"checkbox\" />\r\n							View my footprints only\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td>FPS Limit</td>\r\n					<td>\r\n						<select class=\"fpslimit\">\r\n							<option value=\"-1\">Match display</option>\r\n							<option value=\"30\">30</option>\r\n							<option value=\"60\">60</option>\r\n							<option value=\"90\">90</option>\r\n							<option value=\"120\">120</option>\r\n						</select>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td>FPS Display</td>\r\n					<td>\r\n						<label>\r\n							<input class=\"fps\" type=\"checkbox\" />\r\n						</label>\r\n					</td>\r\n				</tr>\r\n			</table>\r\n		</div>\r\n\r\n		<div class=\"tab-content\" id=\"advanced\">\r\n			<table>\r\n				<tr>\r\n					<td title=\"Force nearest neighbor filtering for pixel-perfect sprite rendering\">\r\n						Pixel Perfect Sprites\r\n					</td>\r\n					<td>\r\n						<label>\r\n							<input class=\"pixel-perfect\" type=\"checkbox\" />\r\n							Force nearest neighbor filtering\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td title=\"Add a glowing bloom effect to bright areas\">Bloom</td>\r\n					<td>\r\n						<label style=\"display: inline-block; margin-right: 20px\">\r\n							<input class=\"bloom\" type=\"checkbox\" />\r\n						</label>\r\n						<label style=\"display: inline-block; width: 200px\">\r\n							Intensity:\r\n							<input\r\n								class=\"bloom-intensity\"\r\n								type=\"range\"\r\n								value=\"0.5\"\r\n								min=\"0.1\"\r\n								max=\"3.0\"\r\n								step=\"0.05\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td title=\"How the map's baked light is drawn. Original keeps the classic client's 16 visible steps.\">Lighting</td>\r\n					<td>\r\n						<select class=\"smoothlight\">\r\n							<option value=\"1\">Smooth</option>\r\n							<option value=\"2\">Smooth (gamma)</option>\r\n							<option value=\"0\">Original (banded)</option>\r\n						</select>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td title=\"Apply a blur effect to the screen\">Blur</td>\r\n					<td>\r\n						<label style=\"display: inline-block; margin-right: 20px\">\r\n							<input class=\"blur\" type=\"checkbox\" />\r\n						</label>\r\n						<label style=\"display: inline-block; width: 90px\">\r\n							Intensity:\r\n							<input\r\n								class=\"blur-intensity\"\r\n								type=\"range\"\r\n								value=\"3.0\"\r\n								min=\"2.0\"\r\n								max=\"10.0\"\r\n								step=\"0.1\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n						<label style=\"display: inline-block; width: 90px\">\r\n							Area:\r\n							<input\r\n								class=\"blur-area\"\r\n								type=\"range\"\r\n								value=\"14.0\"\r\n								min=\"3.0\"\r\n								max=\"20.0\"\r\n								step=\"1.0\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td title=\"Contrast Adaptive Sharpening for enhanced details\">Contr. Adapt. Sharp. (CAS)</td>\r\n					<td>\r\n						<label style=\"display: inline-block; margin-right: 20px\">\r\n							<input class=\"casEnabled\" type=\"checkbox\" />\r\n						</label>\r\n						<label style=\"display: inline-block; width: 90px\">\r\n							Contrast:\r\n							<input\r\n								class=\"casContrast\"\r\n								type=\"range\"\r\n								value=\"0.0\"\r\n								min=\"0.0\"\r\n								max=\"1.0\"\r\n								step=\"0.05\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n						<label style=\"display: inline-block; width: 90px\">\r\n							Sharpening:\r\n							<input\r\n								class=\"casSharpening\"\r\n								type=\"range\"\r\n								value=\"1.0\"\r\n								min=\"0.0\"\r\n								max=\"1.0\"\r\n								step=\"0.05\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td title=\"Fast Approximate Anti-Aliasing for smoother edges\">FXAA</td>\r\n					<td>\r\n						<label style=\"display: inline-block; margin-right: 20px\">\r\n							<input class=\"fxaaEnabled\" type=\"checkbox\" />\r\n						</label>\r\n						<label style=\"display: inline-block; width: 90px\">\r\n							Subpix:\r\n							<input\r\n								class=\"fxaaSubpix\"\r\n								type=\"range\"\r\n								value=\"0.25\"\r\n								min=\"0.0\"\r\n								max=\"1.0\"\r\n								step=\"0.05\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n						<label style=\"display: inline-block; width: 90px\">\r\n							Edge Threshold:\r\n							<input\r\n								class=\"fxaaEdgeThreshold\"\r\n								type=\"range\"\r\n								value=\"0.125\"\r\n								min=\"0.063\"\r\n								max=\"0.333\"\r\n								step=\"0.03\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td title=\"Cartoon rendering effect for stylized visuals\">Cartoon</td>\r\n					<td>\r\n						<label style=\"display: inline-block; margin-right: 20px\">\r\n							<input class=\"cartoonEnabled\" type=\"checkbox\" />\r\n						</label>\r\n						<label style=\"display: inline-block; width: 90px\">\r\n							Power:\r\n							<input\r\n								class=\"cartoonPower\"\r\n								type=\"range\"\r\n								value=\"1.5\"\r\n								min=\"0.1\"\r\n								max=\"9.9\"\r\n								step=\"0.1\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n						<label style=\"display: inline-block; width: 90px\">\r\n							Edge Slope:\r\n							<input\r\n								class=\"cartoonEdgeSlope\"\r\n								type=\"range\"\r\n								value=\"1.5\"\r\n								min=\"1.5\"\r\n								max=\"5.9\"\r\n								step=\"0.1\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td title=\"Increase color intensity and saturation\">Vibrance</td>\r\n					<td>\r\n						<label style=\"display: inline-block; margin-right: 20px\">\r\n							<input class=\"vibranceEnabled\" type=\"checkbox\" />\r\n						</label>\r\n						<label style=\"display: inline-block; width: 200px\">\r\n							Intensity:\r\n							<input\r\n								class=\"vibrance\"\r\n								type=\"range\"\r\n								value=\"0.15\"\r\n								min=\"-0.9\"\r\n								max=\"0.9\"\r\n								step=\"0.1\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td\r\n						title=\"Hide objects outside the viewing area, enable downsampling rendering and others to improve performance\"\r\n					>\r\n						Performance Mode\r\n					</td>\r\n					<td>\r\n						<label style=\"display: inline-block; margin-right: 20px\">\r\n							<input class=\"performanceMode\" type=\"checkbox\" />\r\n						</label>\r\n						<label style=\"display: inline-block; width: 200px\">\r\n							Culling Area:\r\n							<input\r\n								class=\"view-area\"\r\n								type=\"range\"\r\n								value=\"14.0\"\r\n								min=\"4.0\"\r\n								max=\"20.0\"\r\n								step=\"1.0\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td\r\n						title=\"Make buildings and trees blocking the view of your character see-through (not in first person). Dither is cheaper, Alpha looks smoother.\"\r\n					>\r\n						See-through Occluders\r\n					</td>\r\n					<td>\r\n						<label style=\"display: inline-block; margin-right: 20px\">\r\n							<select class=\"occluderFade\">\r\n								<option value=\"off\">Off</option>\r\n								<option value=\"dither\">Dither (fast)</option>\r\n								<option value=\"alpha\">Alpha (smooth)</option>\r\n							</select>\r\n						</label>\r\n						<label style=\"display: inline-block; width: 120px\">\r\n							Opacity:\r\n							<input\r\n								class=\"occluderFadeOpacity\"\r\n								type=\"range\"\r\n								value=\"0.25\"\r\n								min=\"0.0\"\r\n								max=\"0.8\"\r\n								step=\"0.05\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n						<label style=\"display: inline-block; width: 120px\">\r\n							Area:\r\n							<input\r\n								class=\"occluderFadeRadius\"\r\n								type=\"range\"\r\n								value=\"5.0\"\r\n								min=\"1.5\"\r\n								max=\"12.5\"\r\n								step=\"0.5\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td title=\"How far the mouse wheel takes the camera out. Official (all the way left) keeps the client's ranges (400 outdoors, 300 indoors, and each map's own).\">\r\n						Camera Distance\r\n					</td>\r\n					<td>\r\n						<label style=\"display: inline-block; width: 240px\">\r\n							<input\r\n								class=\"cameraMaxDistance\"\r\n								type=\"range\"\r\n								value=\"400\"\r\n								min=\"400\"\r\n								max=\"2000\"\r\n								step=\"20\"\r\n								style=\"width: 160px; vertical-align: middle\"\r\n							/>\r\n							<span\r\n								class=\"cameraMaxDistanceValue\"\r\n								style=\"display: inline-block; min-width: 56px; font-variant-numeric: tabular-nums\"\r\n								>Official</span\r\n							>\r\n						</label>\r\n					</td>\r\n				</tr>\r\n			</table>\r\n\r\n			<div class=\"reset-section\">\r\n				<button class=\"reset-button\">Reset to Default Values</button>\r\n			</div>\r\n		</div>\r\n	</div>\r\n</div>\r\n";
+	GraphicsOption_default$2 = "<div id=\"GraphicsOption\">\r\n	<div class=\"titlebar\" data-background=\"basic_interface/titlebar_mid.bmp\">\r\n		<div class=\"left\">\r\n			<button\r\n				class=\"base\"\r\n				data-background=\"basic_interface/sys_base_off.bmp\"\r\n				data-hover=\"basic_interface/sys_base_on.bmp\"\r\n			></button>\r\n			<span class=\"text\" data-text=\"1484\">Graphics Settings</span>\r\n		</div>\r\n		<div class=\"right\">\r\n			<button\r\n				class=\"base close\"\r\n				data-background=\"basic_interface/sys_close_off.bmp\"\r\n				data-hover=\"basic_interface/sys_close_on.bmp\"\r\n			></button>\r\n		</div>\r\n		<div class=\"clear\"></div>\r\n	</div>\r\n\r\n	<div class=\"tabs-container\">\r\n		<div class=\"tabs\">\r\n			<button class=\"tab-button selected\" data-tab=\"basic\">Basic</button>\r\n			<button class=\"tab-button\" data-tab=\"advanced\">Advanced</button>\r\n		</div>\r\n	</div>\r\n\r\n	<div class=\"panel\">\r\n		<div class=\"tab-content selected\" id=\"basic\">\r\n			<table>\r\n				<tr>\r\n					<td>Details</td>\r\n					<td style=\"display: inline-block; width: 260px\">\r\n						<input\r\n							class=\"details\"\r\n							type=\"range\"\r\n							value=\"100\"\r\n							max=\"100\"\r\n							min=\"25\"\r\n							step=\"5\"\r\n							style=\"width: 90%\"\r\n						/>\r\n					</td>\r\n				</tr>\r\n				<tr class=\"resolution\">\r\n					<td>Resolution</td>\r\n					<td>\r\n						<select class=\"screensize\">\r\n							<option value=\"650x480\">640 x 480</option>\r\n							<option value=\"800x600\">800 x 600</option>\r\n							<option value=\"1024x768\">1024 x 768</option>\r\n							<option value=\"1280x800\">1280 x 800</option>\r\n							<option value=\"1400x900\">1400 x 900</option>\r\n							<option value=\"1680x1050\">1680 x 1050</option>\r\n							<option value=\"full\">Full Screen</option>\r\n						</select>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td>Cursor</td>\r\n					<td>\r\n						<label>\r\n							<input class=\"cursor-option\" type=\"checkbox\" />\r\n							Show official cursor\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td>Footprints</td>\r\n					<td>\r\n						<label>\r\n							<input class=\"footprintmine\" type=\"checkbox\" />\r\n							View my footprints only\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td title=\"How names over characters, monsters and NPCs are drawn\">Names</td>\r\n					<td>\r\n						<select class=\"nameFont\">\r\n							<option value=\"crisp\">Crisp (official client)</option>\r\n							<option value=\"smooth\">Smooth</option>\r\n						</select>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td>FPS Limit</td>\r\n					<td>\r\n						<select class=\"fpslimit\">\r\n							<option value=\"-1\">Match display</option>\r\n							<option value=\"30\">30</option>\r\n							<option value=\"60\">60</option>\r\n							<option value=\"90\">90</option>\r\n							<option value=\"120\">120</option>\r\n						</select>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td>FPS Display</td>\r\n					<td>\r\n						<label>\r\n							<input class=\"fps\" type=\"checkbox\" />\r\n						</label>\r\n					</td>\r\n				</tr>\r\n			</table>\r\n		</div>\r\n\r\n		<div class=\"tab-content\" id=\"advanced\">\r\n			<table>\r\n				<tr>\r\n					<td title=\"Force nearest neighbor filtering for pixel-perfect sprite rendering\">\r\n						Pixel Perfect Sprites\r\n					</td>\r\n					<td>\r\n						<label>\r\n							<input class=\"pixel-perfect\" type=\"checkbox\" />\r\n							Force nearest neighbor filtering\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td title=\"Add a glowing bloom effect to bright areas\">Bloom</td>\r\n					<td>\r\n						<label style=\"display: inline-block; margin-right: 20px\">\r\n							<input class=\"bloom\" type=\"checkbox\" />\r\n						</label>\r\n						<label style=\"display: inline-block; width: 200px\">\r\n							Intensity:\r\n							<input\r\n								class=\"bloom-intensity\"\r\n								type=\"range\"\r\n								value=\"0.5\"\r\n								min=\"0.1\"\r\n								max=\"3.0\"\r\n								step=\"0.05\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td title=\"How the map's baked light is drawn. Original keeps the classic client's 16 visible steps.\">Lighting</td>\r\n					<td>\r\n						<select class=\"smoothlight\">\r\n							<option value=\"1\">Smooth</option>\r\n							<option value=\"2\">Smooth (gamma)</option>\r\n							<option value=\"0\">Original (banded)</option>\r\n						</select>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td title=\"Apply a blur effect to the screen\">Blur</td>\r\n					<td>\r\n						<label style=\"display: inline-block; margin-right: 20px\">\r\n							<input class=\"blur\" type=\"checkbox\" />\r\n						</label>\r\n						<label style=\"display: inline-block; width: 90px\">\r\n							Intensity:\r\n							<input\r\n								class=\"blur-intensity\"\r\n								type=\"range\"\r\n								value=\"3.0\"\r\n								min=\"2.0\"\r\n								max=\"10.0\"\r\n								step=\"0.1\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n						<label style=\"display: inline-block; width: 90px\">\r\n							Area:\r\n							<input\r\n								class=\"blur-area\"\r\n								type=\"range\"\r\n								value=\"14.0\"\r\n								min=\"3.0\"\r\n								max=\"20.0\"\r\n								step=\"1.0\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td title=\"Contrast Adaptive Sharpening for enhanced details\">Contr. Adapt. Sharp. (CAS)</td>\r\n					<td>\r\n						<label style=\"display: inline-block; margin-right: 20px\">\r\n							<input class=\"casEnabled\" type=\"checkbox\" />\r\n						</label>\r\n						<label style=\"display: inline-block; width: 90px\">\r\n							Contrast:\r\n							<input\r\n								class=\"casContrast\"\r\n								type=\"range\"\r\n								value=\"0.0\"\r\n								min=\"0.0\"\r\n								max=\"1.0\"\r\n								step=\"0.05\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n						<label style=\"display: inline-block; width: 90px\">\r\n							Sharpening:\r\n							<input\r\n								class=\"casSharpening\"\r\n								type=\"range\"\r\n								value=\"1.0\"\r\n								min=\"0.0\"\r\n								max=\"1.0\"\r\n								step=\"0.05\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td title=\"Fast Approximate Anti-Aliasing for smoother edges\">FXAA</td>\r\n					<td>\r\n						<label style=\"display: inline-block; margin-right: 20px\">\r\n							<input class=\"fxaaEnabled\" type=\"checkbox\" />\r\n						</label>\r\n						<label style=\"display: inline-block; width: 90px\">\r\n							Subpix:\r\n							<input\r\n								class=\"fxaaSubpix\"\r\n								type=\"range\"\r\n								value=\"0.25\"\r\n								min=\"0.0\"\r\n								max=\"1.0\"\r\n								step=\"0.05\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n						<label style=\"display: inline-block; width: 90px\">\r\n							Edge Threshold:\r\n							<input\r\n								class=\"fxaaEdgeThreshold\"\r\n								type=\"range\"\r\n								value=\"0.125\"\r\n								min=\"0.063\"\r\n								max=\"0.333\"\r\n								step=\"0.03\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td title=\"Cartoon rendering effect for stylized visuals\">Cartoon</td>\r\n					<td>\r\n						<label style=\"display: inline-block; margin-right: 20px\">\r\n							<input class=\"cartoonEnabled\" type=\"checkbox\" />\r\n						</label>\r\n						<label style=\"display: inline-block; width: 90px\">\r\n							Power:\r\n							<input\r\n								class=\"cartoonPower\"\r\n								type=\"range\"\r\n								value=\"1.5\"\r\n								min=\"0.1\"\r\n								max=\"9.9\"\r\n								step=\"0.1\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n						<label style=\"display: inline-block; width: 90px\">\r\n							Edge Slope:\r\n							<input\r\n								class=\"cartoonEdgeSlope\"\r\n								type=\"range\"\r\n								value=\"1.5\"\r\n								min=\"1.5\"\r\n								max=\"5.9\"\r\n								step=\"0.1\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td title=\"Increase color intensity and saturation\">Vibrance</td>\r\n					<td>\r\n						<label style=\"display: inline-block; margin-right: 20px\">\r\n							<input class=\"vibranceEnabled\" type=\"checkbox\" />\r\n						</label>\r\n						<label style=\"display: inline-block; width: 200px\">\r\n							Intensity:\r\n							<input\r\n								class=\"vibrance\"\r\n								type=\"range\"\r\n								value=\"0.15\"\r\n								min=\"-0.9\"\r\n								max=\"0.9\"\r\n								step=\"0.1\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td\r\n						title=\"Hide objects outside the viewing area, enable downsampling rendering and others to improve performance\"\r\n					>\r\n						Performance Mode\r\n					</td>\r\n					<td>\r\n						<label style=\"display: inline-block; margin-right: 20px\">\r\n							<input class=\"performanceMode\" type=\"checkbox\" />\r\n						</label>\r\n						<label style=\"display: inline-block; width: 200px\">\r\n							Culling Area:\r\n							<input\r\n								class=\"view-area\"\r\n								type=\"range\"\r\n								value=\"14.0\"\r\n								min=\"4.0\"\r\n								max=\"20.0\"\r\n								step=\"1.0\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td\r\n						title=\"Make buildings and trees blocking the view of your character see-through (not in first person). Dither is cheaper, Alpha looks smoother.\"\r\n					>\r\n						See-through Occluders\r\n					</td>\r\n					<td>\r\n						<label style=\"display: inline-block; margin-right: 20px\">\r\n							<select class=\"occluderFade\">\r\n								<option value=\"off\">Off</option>\r\n								<option value=\"dither\">Dither (fast)</option>\r\n								<option value=\"alpha\">Alpha (smooth)</option>\r\n							</select>\r\n						</label>\r\n						<label style=\"display: inline-block; width: 120px\">\r\n							Opacity:\r\n							<input\r\n								class=\"occluderFadeOpacity\"\r\n								type=\"range\"\r\n								value=\"0.25\"\r\n								min=\"0.0\"\r\n								max=\"0.8\"\r\n								step=\"0.05\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n						<label style=\"display: inline-block; width: 120px\">\r\n							Area:\r\n							<input\r\n								class=\"occluderFadeRadius\"\r\n								type=\"range\"\r\n								value=\"5.0\"\r\n								min=\"1.5\"\r\n								max=\"12.5\"\r\n								step=\"0.5\"\r\n								style=\"width: 90%; vertical-align: middle\"\r\n							/>\r\n						</label>\r\n					</td>\r\n				</tr>\r\n				<tr>\r\n					<td title=\"How far the mouse wheel takes the camera out. Official (all the way left) keeps the client's ranges (400 outdoors, 300 indoors, and each map's own).\">\r\n						Camera Distance\r\n					</td>\r\n					<td>\r\n						<label style=\"display: inline-block; width: 240px\">\r\n							<input\r\n								class=\"cameraMaxDistance\"\r\n								type=\"range\"\r\n								value=\"400\"\r\n								min=\"400\"\r\n								max=\"2000\"\r\n								step=\"20\"\r\n								style=\"width: 160px; vertical-align: middle\"\r\n							/>\r\n							<span\r\n								class=\"cameraMaxDistanceValue\"\r\n								style=\"display: inline-block; min-width: 56px; font-variant-numeric: tabular-nums\"\r\n								>Official</span\r\n							>\r\n						</label>\r\n					</td>\r\n				</tr>\r\n			</table>\r\n\r\n			<div class=\"reset-section\">\r\n				<button class=\"reset-button\">Reset to Default Values</button>\r\n			</div>\r\n		</div>\r\n	</div>\r\n</div>\r\n";
 }));
 // src/UI/Components/GraphicsOption/GraphicsOption.css?raw
 var GraphicsOption_default$1;
@@ -241126,6 +241577,14 @@ function onUpdateBloomIntensity() {
 function onUpdateSmoothLight() {
 	Map_default.smoothlight = parseInt(this.value, 10) || 0;
 	Map_default.save();
+}
+/**
+* Names: crisp, as the client draws them, or smooth. The names already on screen are drawn again.
+*/
+function onUpdateNameFont() {
+	GraphicsSettings.nameFont = this.value === "smooth" ? "smooth" : "crisp";
+	GraphicsSettings.save();
+	EntityManager.forEach((entity) => entity.display?.refresh(entity));
 }
 /**
 * Footprints: draw only the player's own. Each trail checks it as it goes.
@@ -241295,6 +241754,8 @@ var init_GraphicsOption = __esmMin((() => {
 	init_Camera$1();
 	init_Map();
 	init_Renderer();
+	init_EntityManager();
+	init_EntityDisplay();
 	init_UIManager();
 	init_GUIComponent();
 	init_GraphicsOption$2();
@@ -241366,6 +241827,7 @@ var init_GraphicsOption = __esmMin((() => {
 		bindChange(".occluderFade", onUpdateOccluderFade);
 		bindChange(".occluderFadeOpacity", onUpdateOccluderFadeOpacity);
 		bindChange(".occluderFadeRadius", onUpdateOccluderFadeRadius);
+		bindChange(".nameFont", onUpdateNameFont);
 		bindChange(".cameraMaxDistance", onUpdateCameraMaxDistance);
 		root.querySelector(".cameraMaxDistance")?.addEventListener("input", function() {
 			showCameraMaxDistance(root, parseInt(this.value, 10));
@@ -241383,6 +241845,7 @@ var init_GraphicsOption = __esmMin((() => {
 		root.querySelector(".screensize").value = GraphicsSettings.screensize;
 		root.querySelector(".cursor-option").checked = GraphicsSettings.cursor;
 		root.querySelector(".footprintmine").checked = Map_default.footprintmine;
+		root.querySelector(".nameFont").value = crispNames() ? "crisp" : "smooth";
 		root.querySelector(".fpslimit").value = GraphicsSettings.fpslimit;
 		root.querySelector(".fps").checked = FPS_default._host ? FPS_default._host.style.display !== "none" : false;
 		root.querySelector(".pixel-perfect").checked = GraphicsSettings.pixelPerfectSprites;
@@ -244922,7 +245385,7 @@ function distance(entity1, entity2) {
 /**
 * Initialize and export methods
 */
-function Init$12() {
+function Init$11() {
 	this.onWalkEnd = function onWalkEnd() {};
 	this._preserveDirection = false;
 	this.isFastMoving = false;
@@ -349341,7 +349804,7 @@ function numberPosition(damage, frames, out) {
 	out[1] = damage.entity.position[1] + damage.drift[1] * step / 5;
 	out[2] = damage.baseZ + (8 / 3 + (2 - frames / 30) * frames) / 5;
 }
-var EndureSound, dpr$1, procCanvas$1, procCtx$1, _skin, _damageSkins, _loadedSkinsData, _enableSuffix, _msgNames, _list$3, _pool, MAX_POOL, _rgbaFrame, prevCombo, MSG_FRAME_MS, DIGIT_PITCH, Damage;
+var EndureSound, dpr, procCanvas, procCtx, _skin, _damageSkins, _loadedSkinsData, _enableSuffix, _msgNames, _list$3, _pool, MAX_POOL, _rgbaFrame, prevCombo, MSG_FRAME_MS, DIGIT_PITCH, Damage;
 var init_Damage = __esmMin((() => {
 	init_WebGL();
 	init_Client();
@@ -349359,9 +349822,9 @@ var init_Damage = __esmMin((() => {
 	init_PacketVerManager();
 	init_Camera();
 	EndureSound = "player_metal.wav";
-	dpr$1 = window.devicePixelRatio || 1;
-	procCanvas$1 = document.createElement("canvas");
-	procCtx$1 = procCanvas$1.getContext("2d", { willReadFrequently: true });
+	dpr = window.devicePixelRatio || 1;
+	procCanvas = document.createElement("canvas");
+	procCtx = procCanvas.getContext("2d", { willReadFrequently: true });
 	_skin = 0;
 	_damageSkins = {
 		0: {
@@ -349464,8 +349927,8 @@ var init_Damage = __esmMin((() => {
 						const source = sprMsg.getCanvasFromFrame(i);
 						const canvas = document.createElement("canvas");
 						const ctx = canvas.getContext("2d");
-						canvas.width = WebGL_default.toPowerOfTwo(source.width) * dpr$1;
-						canvas.height = WebGL_default.toPowerOfTwo(source.height) * dpr$1;
+						canvas.width = WebGL_default.toPowerOfTwo(source.width) * dpr;
+						canvas.height = WebGL_default.toPowerOfTwo(source.height) * dpr;
 						ctx.drawImage(source, (canvas.width - source.width) / 2, (canvas.height - source.height) / 2, source.width, source.height);
 						skinData.msg[_msgNames[i]] = {
 							texture: gl.createTexture(),
@@ -349483,8 +349946,8 @@ var init_Damage = __esmMin((() => {
 						const source = sprBlue.getCanvasFromFrame(i);
 						const canvas = document.createElement("canvas");
 						const ctx = canvas.getContext("2d");
-						canvas.width = WebGL_default.toPowerOfTwo(source.width) * dpr$1;
-						canvas.height = WebGL_default.toPowerOfTwo(source.height) * dpr$1;
+						canvas.width = WebGL_default.toPowerOfTwo(source.width) * dpr;
+						canvas.height = WebGL_default.toPowerOfTwo(source.height) * dpr;
 						ctx.drawImage(source, (canvas.width - source.width) / 2, (canvas.height - source.height) / 2, source.width, source.height);
 						skinData.msgBlue[_msgNames[i]] = {
 							texture: gl.createTexture(),
@@ -349653,12 +350116,12 @@ var init_Damage = __esmMin((() => {
 				height = Math.max(height, frame.height);
 			}
 			width = DIGIT_PITCH * (numbers.length - 1) + widest;
-			const finalWidth = WebGL_default.toPowerOfTwo(width) * dpr$1;
-			const finalHeight = WebGL_default.toPowerOfTwo(height) * dpr$1;
-			if (procCanvas$1.width !== finalWidth || procCanvas$1.height !== finalHeight) {
-				procCanvas$1.width = finalWidth;
-				procCanvas$1.height = finalHeight;
-			} else procCtx$1.clearRect(0, 0, finalWidth, finalHeight);
+			const finalWidth = WebGL_default.toPowerOfTwo(width) * dpr;
+			const finalHeight = WebGL_default.toPowerOfTwo(height) * dpr;
+			if (procCanvas.width !== finalWidth || procCanvas.height !== finalHeight) {
+				procCanvas.width = finalWidth;
+				procCanvas.height = finalHeight;
+			} else procCtx.clearRect(0, 0, finalWidth, finalHeight);
 			finalWidth - width >> 1;
 			const start_y = finalHeight - height >> 1;
 			const centre = finalWidth / 2;
@@ -349666,13 +350129,13 @@ var init_Damage = __esmMin((() => {
 			for (i = 0, count = numbers.length; i < count; ++i) {
 				frame = numbersData[numbers[i]];
 				const x = Math.round(centre + (i - (count - 1) / 2) * DIGIT_PITCH - frame.width / 2);
-				procCtx$1.drawImage(frame, x, start_y + (height - frame.height >> 1));
+				procCtx.drawImage(frame, x, start_y + (height - frame.height >> 1));
 				width += frame.width + PADDING;
 			}
 			const texture = gl.createTexture();
 			const enableMipmap = Configs.get("enableMipmap");
 			gl.bindTexture(gl.TEXTURE_2D, texture);
-			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, procCanvas$1);
+			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, procCanvas);
 			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
 			if (enableMipmap) gl.generateMipmap(gl.TEXTURE_2D);
@@ -373936,7 +374399,7 @@ function renderLayer(layer, spr, pal, size, pos, type, isBlendModeOne) {
 /**
 * Export
 */
-function Init$11() {
+function Init$10() {
 	this.render = render$7;
 	this.renderLayer = renderLayer;
 	this.renderEntity = renderEntity;
@@ -386366,7 +386829,7 @@ function toScreen(position, matrix, width, height) {
 	_point[1] = -position[2];
 	_point[2] = position[1] + .5;
 	_point[3] = 1;
-	vec4$8.transformMat4(_point, _point, matrix);
+	vec4$7.transformMat4(_point, _point, matrix);
 	const w = _point[3] === 0 ? 1 : 1 / _point[3];
 	return [_point[0] * w * width / 2, -_point[1] * w * height / 2];
 }
@@ -386413,14 +386876,14 @@ function screenSector(angle) {
 function screenSide(angle) {
 	return angle <= 90 || angle >= 270 ? "right" : "left";
 }
-var mat4$15, vec4$8, _matrix$5, _point;
+var mat4$15, vec4$7, _matrix$5, _point;
 var init_ScreenDirection = __esmMin((() => {
 	init_gl_matrix();
 	init_Camera();
 	init_Renderer();
-	({mat4: mat4$15, vec4: vec4$8} = gl_matrix_default);
+	({mat4: mat4$15, vec4: vec4$7} = gl_matrix_default);
 	_matrix$5 = mat4$15.create();
-	_point = vec4$8.create();
+	_point = vec4$7.create();
 }));
 // src/Renderer/Effects/ShuffledGrid.js
 /**
@@ -392864,7 +393327,7 @@ var init_EntitySignboard = __esmMin((() => {
 	EntitySignboard_default = UIManager.addComponent(EntitySignboard);
 }));
 // src/Renderer/SignboardManager.js
-var signboards, mat4$12, vec4$7, _matrix$3, _vector, _pos$8, _size$8, SignboardManager;
+var signboards, mat4$12, vec4$6, _matrix$3, _vector, _pos$7, _size$7, SignboardManager;
 var init_SignboardManager = __esmMin((() => {
 	init_gl_matrix();
 	init_Renderer();
@@ -392874,11 +393337,11 @@ var init_SignboardManager = __esmMin((() => {
 	init_VerticalFlip();
 	signboards = [];
 	mat4$12 = gl_matrix_default.mat4;
-	vec4$7 = gl_matrix_default.vec4;
+	vec4$6 = gl_matrix_default.vec4;
 	_matrix$3 = mat4$12.create();
-	_vector = vec4$7.create();
-	_pos$8 = /* @__PURE__ */ new Float32Array(4);
-	_size$8 = /* @__PURE__ */ new Float32Array(2);
+	_vector = vec4$6.create();
+	_pos$7 = /* @__PURE__ */ new Float32Array(4);
+	_size$7 = /* @__PURE__ */ new Float32Array(2);
 	SignboardManager = class {
 		/**
 		* Adds a new signboard to the manager.
@@ -392907,8 +393370,8 @@ var init_SignboardManager = __esmMin((() => {
 		}
 		static render(gl, modelView, projection) {
 			if (!signboards.length || !Renderer.width || !Renderer.height) return;
-			_size$8[0] = Renderer.width / 2;
-			_size$8[1] = Renderer.height / 2;
+			_size$7[0] = Renderer.width / 2;
+			_size$7[1] = Renderer.height / 2;
 			signboards.forEach((signboard) => {
 				const ui = signboard.ui.ui[0];
 				_vector[0] = signboard.x + .5;
@@ -392925,21 +393388,21 @@ var init_SignboardManager = __esmMin((() => {
 				_matrix$3[9] = 0;
 				_matrix$3[10] = 1;
 				mat4$12.multiply(_matrix$3, projection, _matrix$3);
-				_pos$8[0] = 0;
-				_pos$8[1] = signboard.posX / 35;
-				_pos$8[2] = 0;
-				_pos$8[3] = 1;
-				vec4$7.transformMat4(_pos$8, _pos$8, _matrix$3);
-				if (_pos$8[3] <= 0) {
+				_pos$7[0] = 0;
+				_pos$7[1] = signboard.posX / 35;
+				_pos$7[2] = 0;
+				_pos$7[3] = 1;
+				vec4$6.transformMat4(_pos$7, _pos$7, _matrix$3);
+				if (_pos$7[3] <= 0) {
 					ui.style.display = "none";
 					return;
 				}
-				const z = 1 / _pos$8[3];
-				_pos$8[0] = _size$8[0] + Math.round(_size$8[0] * (_pos$8[0] * z));
-				_pos$8[1] = _size$8[1] - Math.round(_size$8[1] * (_pos$8[1] * z));
-				if (VerticalFlip.isActive()) _pos$8[1] = Renderer.height - _pos$8[1];
-				const left = _pos$8[0] - signboard.posY | 0;
-				const top = _pos$8[1] | 0;
+				const z = 1 / _pos$7[3];
+				_pos$7[0] = _size$7[0] + Math.round(_size$7[0] * (_pos$7[0] * z));
+				_pos$7[1] = _size$7[1] - Math.round(_size$7[1] * (_pos$7[1] * z));
+				if (VerticalFlip.isActive()) _pos$7[1] = Renderer.height - _pos$7[1];
+				const left = _pos$7[0] - signboard.posY | 0;
+				const top = _pos$7[1] | 0;
 				if (left + 200 < 0 || left > Renderer.width + 50 || top + 60 < 0 || top > Renderer.height + 50) {
 					ui.style.display = "none";
 					return;
@@ -394788,7 +395251,7 @@ function onMapComplete(success, error) {
 		}
 	});
 }
-var mat4$11, _gridCursor, _alphaQueue, _pos$7, _revealing, _nextMap, MapRenderer, _hookContext;
+var mat4$11, _gridCursor, _alphaQueue, _pos$6, _revealing, _nextMap, MapRenderer, _hookContext;
 var init_MapRenderer = __esmMin((() => {
 	init_Thread();
 	init_SoundManager();
@@ -394850,7 +395313,7 @@ var init_MapRenderer = __esmMin((() => {
 		shown: false
 	};
 	_alphaQueue = [];
-	_pos$7 = /* @__PURE__ */ new Uint16Array(2);
+	_pos$6 = /* @__PURE__ */ new Uint16Array(2);
 	_revealing = false;
 	_nextMap = null;
 	MapRenderer = class MapRenderer {
@@ -395065,9 +395528,9 @@ var init_MapRenderer = __esmMin((() => {
 				PerfProbe.endPhase(PerfProbe.PHASE.MAP_EFFECTS_SPAM, perfT0);
 				perfT0 = performance.now();
 			}
-			if (Mouse.intersect && Altitude.intersect(modelView, projection, _pos$7)) {
-				x = _pos$7[0];
-				y = _pos$7[1];
+			if (Mouse.intersect && Altitude.intersect(modelView, projection, _pos$6)) {
+				x = _pos$6[0];
+				y = _pos$6[1];
 				const isWalkable = Altitude.getCellType(x, y) & Altitude.TYPE.WALKABLE;
 				Mouse.world.x = x;
 				Mouse.world.y = y;
@@ -463804,7 +464267,7 @@ var init_Trade$1 = __esmMin((() => {
 /**
 * Export
 */
-function Init$10() {
+function Init$9() {
 	this.onMouseOver = EntityControl.onMouseOver;
 	this.onMouseOut = EntityControl.onMouseOut;
 	this.onMouseDown = EntityControl.onMouseDown;
@@ -464548,7 +465011,7 @@ function setState(state, resetPosition = true, option = null) {
 /**
 * Initialize Entity action
 */
-function Init$9() {
+function Init$8() {
 	this.ACTION = new Action();
 	this.animation = new Animation();
 	this.setAction = setAction;
@@ -464685,63 +465148,21 @@ var init_EntityAction = __esmMin((() => {
 	AVG_ATTACK_SPEED$1 = 432;
 	MAX_ATTACK_SPEED = 432;
 }));
-// src/Renderer/Entity/EntityOverlay.js
-var EntityOverlay;
-var init_EntityOverlay = __esmMin((() => {
-	EntityOverlay = class {
-		/**
-		* @var {HTMLElement} the layer, created on first use
-		*/
-		static layer = null;
-		/**
-		* Get the layer, appending it to the document if needed
-		*
-		* @return {HTMLElement} layer
-		*/
-		static getLayer() {
-			if (!this.layer) {
-				this.layer = document.createElement("div");
-				this.layer.className = "entity-overlay";
-				Object.assign(this.layer.style, {
-					position: "fixed",
-					top: "0px",
-					left: "0px",
-					width: "100%",
-					height: "100%",
-					overflow: "hidden",
-					pointerEvents: "none",
-					zIndex: "2"
-				});
-			}
-			if (!this.layer.parentNode) document.body.appendChild(this.layer);
-			return this.layer;
-		}
-		/**
-		* Add an overlay to the layer
-		*
-		* @param {HTMLElement} element
-		*/
-		static append(element) {
-			const layer = this.getLayer();
-			if (element.parentNode !== layer) layer.appendChild(element);
-		}
-	};
-}));
 // src/Renderer/Entity/EntityCast.js
 /**
 * Export
 */
-function Init$8() {
+function Init$7() {
 	this.cast = new Cast();
 }
-var vec4$6, _pos$6, _size$7, Cast;
+var vec4$5, _pos$5, _size$6, Cast;
 var init_EntityCast = __esmMin((() => {
 	init_gl_matrix();
 	init_EntityOverlay();
 	init_MouseEventHandler();
-	vec4$6 = gl_matrix_default.vec4;
-	_pos$6 = /* @__PURE__ */ new Float32Array(4);
-	_size$7 = /* @__PURE__ */ new Float32Array(2);
+	vec4$5 = gl_matrix_default.vec4;
+	_pos$5 = /* @__PURE__ */ new Float32Array(4);
+	_size$6 = /* @__PURE__ */ new Float32Array(2);
 	Cast = class {
 		constructor() {
 			this.tick = 0;
@@ -464842,16 +465263,16 @@ var init_EntityCast = __esmMin((() => {
 				this.update(percent);
 				this.percent = percent;
 			}
-			_pos$6[0] = 0;
-			_pos$6[1] = 90 / 35;
-			_pos$6[2] = 0;
-			_pos$6[3] = 1;
-			_size$7[0] = (Mouse.screen.width || window.innerWidth) * .5;
-			_size$7[1] = (Mouse.screen.height || window.innerHeight) * .5;
-			vec4$6.transformMat4(_pos$6, _pos$6, matrix);
-			const z = _pos$6[3] === 0 ? 1 : 1 / _pos$6[3];
-			const px = _size$7[0] + Math.round(_size$7[0] * (_pos$6[0] * z));
-			const py = _size$7[1] - Math.round(_size$7[1] * (_pos$6[1] * z));
+			_pos$5[0] = 0;
+			_pos$5[1] = 90 / 35;
+			_pos$5[2] = 0;
+			_pos$5[3] = 1;
+			_size$6[0] = (Mouse.screen.width || window.innerWidth) * .5;
+			_size$6[1] = (Mouse.screen.height || window.innerHeight) * .5;
+			vec4$5.transformMat4(_pos$5, _pos$5, matrix);
+			const z = _pos$5[3] === 0 ? 1 : 1 / _pos$5[3];
+			const px = _size$6[0] + Math.round(_size$6[0] * (_pos$5[0] * z));
+			const py = _size$6[1] - Math.round(_size$6[1] * (_pos$5[1] * z));
 			const x = px - canvas.width / 2 | 0;
 			const y = py | 0;
 			if (x !== this._lastX || y !== this._lastY) {
@@ -464867,19 +465288,19 @@ var init_EntityCast = __esmMin((() => {
 /**
 * Export
 */
-function Init$7() {
+function Init$6() {
 	this.life = new Life();
 	this.life.entity = this;
 }
-var vec4$5, _pos$5, _size$6, Life;
+var vec4$4, _pos$4, _size$5, Life;
 var init_EntityLife = __esmMin((() => {
 	init_gl_matrix();
 	init_JobClassification();
 	init_EntityOverlay();
 	init_MouseEventHandler();
-	vec4$5 = gl_matrix_default.vec4;
-	_pos$5 = /* @__PURE__ */ new Float32Array(4);
-	_size$6 = /* @__PURE__ */ new Float32Array(2);
+	vec4$4 = gl_matrix_default.vec4;
+	_pos$4 = /* @__PURE__ */ new Float32Array(4);
+	_size$5 = /* @__PURE__ */ new Float32Array(2);
 	Life = class {
 		constructor() {
 			this.hp = -1;
@@ -464992,395 +465413,23 @@ var init_EntityLife = __esmMin((() => {
 		*/
 		render(matrix) {
 			const canvas = this._ensureCanvas();
-			_pos$5[0] = 0;
-			_pos$5[1] = 0;
-			_pos$5[2] = 0;
-			_pos$5[3] = 1;
+			_pos$4[0] = 0;
+			_pos$4[1] = 0;
+			_pos$4[2] = 0;
+			_pos$4[3] = 1;
 			const vw = Mouse.screen.width || window.innerWidth;
 			const rows = Mouse.screen.height || window.innerHeight;
-			_size$6[0] = vw * .5;
-			_size$6[1] = rows * .5;
-			vec4$5.transformMat4(_pos$5, _pos$5, matrix);
-			const z = _pos$5[3] === 0 ? 1 : 1 / _pos$5[3];
-			const px = Math.trunc(_size$6[0] + _size$6[0] * (_pos$5[0] * z));
-			let py = Math.trunc(_size$6[1] - _size$6[1] * (_pos$5[1] * z));
-			const distanceScale = _size$6[1] / Math.tan(7.5 * Math.PI / 180) * (z / 5 / 7) / (rows * 1.34 / 768);
+			_size$5[0] = vw * .5;
+			_size$5[1] = rows * .5;
+			vec4$4.transformMat4(_pos$4, _pos$4, matrix);
+			const z = _pos$4[3] === 0 ? 1 : 1 / _pos$4[3];
+			const px = Math.trunc(_size$5[0] + _size$5[0] * (_pos$4[0] * z));
+			let py = Math.trunc(_size$5[1] - _size$5[1] * (_pos$4[1] * z));
+			const distanceScale = _size$5[1] / Math.tan(7.5 * Math.PI / 180) * (z / 5 / 7) / (rows * 1.34 / 768);
 			py = Math.trunc(Math.trunc(rows * 12 / 480) * distanceScale + py);
 			if (window.VerticalFlip && window.VerticalFlip.isActive()) py = rows - py;
 			const x = px - canvas.width / 2 | 0;
 			const y = py | 0;
-			if (x !== this._lastX || y !== this._lastY) {
-				this._lastX = x;
-				this._lastY = y;
-				canvas.style.transform = `translate3d(${x}px,${y}px,0)`;
-			}
-			EntityOverlay.append(canvas);
-		}
-	};
-}));
-// src/Renderer/Entity/EntityDisplay.js
-function multiShadow(ctx, text, x, y, offsetX, offsetY, blur) {
-	ctx.textBaseline = "top";
-	ctx.lineWidth = 1;
-	ctx.shadowColor = "#000";
-	ctx.shadowBlur = blur;
-	ctx.shadowOffsetX = offsetX;
-	ctx.shadowOffsetY = offsetY;
-	ctx.fillStyle = "black";
-	ctx.fillText(text, x, y);
-}
-function cssColor(color) {
-	const cached = _colorCache.get(color);
-	if (cached) return cached;
-	_colorCtx.clearRect(0, 0, 1, 1);
-	_colorCtx.fillStyle = color;
-	_colorCtx.fillRect(0, 0, 1, 1);
-	const rgba = new Uint8ClampedArray(_colorCtx.getImageData(0, 0, 1, 1).data);
-	_colorCache.set(color, rgba);
-	return rgba;
-}
-/**
-* @param {string} text
-* @returns {string[]} the text's grapheme clusters (its code points where Intl.Segmenter is missing)
-*/
-function graphemes(text) {
-	if (!_segmenter) return Array.from(text);
-	return Array.from(_segmenter.segment(text), (part) => part.segment);
-}
-/**
-* @param {CanvasRenderingContext2D} ctx target, its font set
-* @param {string} text
-* @param {number} x left
-* @param {number} y top
-* @param {string} color
-* @param {string} outline
-*/
-function drawCrispOutlinedText(ctx, text, x, y, color, outline) {
-	if (!text) return;
-	const pad = 2;
-	_crispCtx.font = ctx.font;
-	const size = parseFloat((/(\d+(?:\.\d+)?)px/.exec(ctx.font) || [0, 12])[1]);
-	const chars = graphemes(text);
-	const advances = chars.map((ch) => Math.round(_crispCtx.measureText(ch).width));
-	const w = advances.reduce((a, b) => a + b, 0) + 4;
-	const h = Math.ceil(size * 1.4) + 4;
-	_crispCanvas.width = w;
-	_crispCanvas.height = h;
-	_crispCtx.font = ctx.font;
-	_crispCtx.textBaseline = "top";
-	_crispCtx.fillStyle = "#fff";
-	for (let i = 0, pen = pad; i < chars.length; pen += advances[i], ++i) _crispCtx.fillText(chars[i], pen, pad);
-	const coverage = _crispCtx.getImageData(0, 0, w, h).data;
-	const glyph = new Uint8Array(w * h);
-	for (let i = 0; i < glyph.length; ++i) glyph[i] = coverage[i * 4 + 3] >= CRISP_THRESHOLD ? 1 : 0;
-	const fill = cssColor(color);
-	const edge = cssColor(outline);
-	const image = _crispCtx.createImageData(w, h);
-	const out = image.data;
-	for (let py = 0; py < h; ++py) for (let px = 0; px < w; ++px) {
-		const i = px + py * w;
-		let c = null;
-		if (glyph[i]) c = fill;
-		else if (px > 0 && glyph[i - 1] || px < w - 1 && glyph[i + 1] || py > 0 && glyph[i - w] || py < h - 1 && glyph[i + w]) c = edge;
-		if (c) {
-			out[i * 4] = c[0];
-			out[i * 4 + 1] = c[1];
-			out[i * 4 + 2] = c[2];
-			out[i * 4 + 3] = 255;
-		}
-	}
-	_crispCtx.putImageData(image, 0, 0);
-	ctx.drawImage(_crispCanvas, Math.round(x) - pad, Math.round(y) - pad);
-}
-/**
-* Export ing
-*/
-function Init$6() {
-	this.display = new Display();
-}
-var vec4$4, _pos$4, _size$5, dpr, procCanvas, procCtx, CRISP_THRESHOLD, _crispCanvas, _crispCtx, _colorCtx, _colorCache, _segmenter, _isUglyShadow, Display;
-var init_EntityDisplay = __esmMin((() => {
-	init_gl_matrix();
-	init_Map();
-	init_EntityOverlay();
-	init_SessionStorage();
-	init_MouseEventHandler();
-	init_Configs();
-	vec4$4 = gl_matrix_default.vec4;
-	_pos$4 = /* @__PURE__ */ new Float32Array(4);
-	_size$5 = /* @__PURE__ */ new Float32Array(2);
-	dpr = window.devicePixelRatio || 1;
-	procCanvas = document.createElement("canvas");
-	procCtx = procCanvas.getContext("2d", { willReadFrequently: true });
-	if (typeof CanvasRenderingContext2D !== "undefined") CanvasRenderingContext2D.prototype.outlineText = function outlineText(txt, x, y) {
-		this.fillText(txt, x - 1, y);
-		this.fillText(txt, x, y - 1);
-		this.fillText(txt, x + 1, y);
-		this.fillText(txt, x, y + 1);
-	};
-	CRISP_THRESHOLD = 160;
-	_crispCanvas = document.createElement("canvas");
-	_crispCtx = _crispCanvas.getContext("2d", { willReadFrequently: true });
-	_colorCtx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
-	_colorCache = /* @__PURE__ */ new Map();
-	_segmenter = typeof Intl !== "undefined" && typeof Intl.Segmenter === "function" ? new Intl.Segmenter(void 0, { granularity: "grapheme" }) : null;
-	_isUglyShadow = (function isUglyGPUShadow() {
-		const fontSize = 12 * dpr;
-		const text = "Testing";
-		procCtx.font = fontSize + "px Arial";
-		const width = procCtx.measureText(text).width + 10;
-		const height = fontSize * 3 * 2;
-		procCanvas.width = width;
-		procCanvas.height = height;
-		procCtx.font = fontSize + "px Arial";
-		procCtx.textBaseline = "top";
-		multiShadow(procCtx, text, 5, 0, 0, -1, 0);
-		multiShadow(procCtx, text, 5, 0, 0, 1, 0);
-		multiShadow(procCtx, text, 5, 0, -1, 0, 0);
-		multiShadow(procCtx, text, 5, 0, 1, 0, 0);
-		procCtx.fillStyle = "white";
-		procCtx.strokeStyle = "black";
-		procCtx.strokeText(text, 5, 0);
-		procCtx.fillText(text, 5, 0);
-		const pixels = procCtx.getImageData(0, 0, width, height).data;
-		let total = 0;
-		for (let i = 0; i < pixels.length; i += 4) total += (255 - pixels[i]) / 255 * pixels[i + 3];
-		const percent = total / (pixels.length / 4) / 2.55;
-		procCanvas.width = procCanvas.height = 0;
-		return !window.chrome || percent > 6.15;
-	})();
-	Display = class {
-		constructor() {
-			this.TYPE = {
-				NONE: 0,
-				LOADING: 1,
-				COMPLETE: 2
-			};
-			this.STYLE = {
-				DEFAULT: 0,
-				MOB: 1,
-				NPC: 2,
-				ITEM: 3,
-				ADMIN: 4
-			};
-			this.load = this.TYPE.NONE;
-			this.name = "";
-			this.fakename = "";
-			this.party_name = "";
-			this.guild_name = "";
-			this.guild_rank = "";
-			this.title_name = "";
-			this.unit_title = "";
-			this.emblem = null;
-			this.gifEmblem = null;
-			this.emblemY = 0;
-			this.display = false;
-			this._canvas = null;
-			this._ctx = null;
-			this._dirty = false;
-			this._pendingStyle = this.STYLE.DEFAULT;
-			this._lastX = NaN;
-			this._lastY = NaN;
-			this._lastW = 0;
-			this._lastH = 0;
-		}
-		_ensureCanvas() {
-			if (!this._canvas) {
-				const canvas = document.createElement("canvas");
-				canvas.className = "entity-display";
-				canvas.style.position = "absolute";
-				canvas.style.top = "0px";
-				canvas.style.left = "0px";
-				canvas.style.zIndex = 1;
-				this._canvas = canvas;
-				this._ctx = canvas.getContext("2d");
-			}
-			return this._canvas;
-		}
-		get canvas() {
-			return this._ensureCanvas();
-		}
-		get ctx() {
-			this._ensureCanvas();
-			return this._ctx;
-		}
-		/**
-		* Set emblem image and optional animated canvas (GIF)
-		* @param {Image} image - static emblem image
-		* @param {Canvas|null} animatedCanvas - GIF spritesheet with metadata
-		*/
-		setEmblem(image, animatedCanvas) {
-			this.emblem = image;
-			this.gifEmblem = animatedCanvas || null;
-		}
-		/**
-		* Add GUI to html
-		*/
-		add() {
-			this.display = true;
-			if (this._dirty) this._redraw(this._pendingStyle);
-		}
-		/**
-		* Remove GUI from html
-		*/
-		remove() {
-			if (this._canvas) this._canvas.remove();
-			this.display = false;
-			this._lastX = NaN;
-			this._lastY = NaN;
-		}
-		/**
-		* Clean it (remove informations)
-		*/
-		clean() {
-			this.remove();
-		}
-		/**
-		* Update the display (deferred when not visible to avoid rasterizing off-hover nameplates)
-		* @param {number} style
-		* @see docs/reference/guild/nameplate-emblem.md
-		*/
-		update(style) {
-			style = style || this.STYLE.DEFAULT;
-			this._pendingStyle = style;
-			if (!this.display) {
-				this._dirty = true;
-				return;
-			}
-			this._redraw(style);
-		}
-		/**
-		* Rasterize the nameplate onto its canvas
-		* @param {number} style
-		*/
-		_redraw(style) {
-			this._dirty = false;
-			style = style || this.STYLE.DEFAULT;
-			this._ensureCanvas();
-			const lines = new Array(2);
-			const fontSize = 12 * dpr;
-			const ctx = this.ctx;
-			const start_x = ((this.emblem && (style === this.STYLE.DEFAULT || style === this.STYLE.ADMIN || style === this.STYLE.MOB || style === this.STYLE.NPC) ? 26 : 0) + 5) * dpr;
-			const paddingTop = 5 * dpr;
-			lines[0] = this.fakename ? this.fakename.split("#")[0] : this.name.split("#")[0];
-			lines[1] = "";
-			if (this.party_name.length && (style === this.STYLE.DEFAULT || style === this.STYLE.ADMIN || style === this.STYLE.MOB || style === this.STYLE.NPC)) lines[0] += " (" + this.party_name + ")";
-			if (this.guild_name.length && (style === this.STYLE.DEFAULT || style === this.STYLE.ADMIN || style === this.STYLE.MOB || style === this.STYLE.NPC)) {
-				lines[1] = this.guild_name;
-				if (this.guild_rank.length && Map_default.showname) lines[1] += " [" + this.guild_rank + "]";
-			} else if (this.guild_rank.length && (style === this.STYLE.DEFAULT || style === this.STYLE.ADMIN || style === this.STYLE.MOB || style === this.STYLE.NPC)) lines[1] = this.guild_rank;
-			if (!lines[1].length && this.unit_title.length && (style === this.STYLE.MOB || style === this.STYLE.NPC)) lines[1] = this.unit_title;
-			if (Map_default.showname && this.title_name.length && (style === this.STYLE.DEFAULT || style === this.STYLE.ADMIN || style === this.STYLE.MOB || style === this.STYLE.NPC)) lines[0] = "[" + this.title_name + "] " + lines[0];
-			ctx.font = (Map_default.showname ? "bold " : "") + fontSize + "px Arial";
-			const width = Math.max(ctx.measureText(lines[0]).width, ctx.measureText(lines[1]).width) + start_x + 5 * dpr;
-			const height = fontSize * 3 * (lines[1].length ? 2 : 1) + paddingTop;
-			ctx.canvas.width = width;
-			ctx.canvas.height = height;
-			const plateHeight = Math.max((fontSize + 2 * dpr) * (lines[1].length ? 2 : 1) + 6 * dpr, 24 * dpr);
-			this.emblemY = (plateHeight - 24 * dpr) / 2 + paddingTop - 4 * dpr;
-			if (this.emblem && (style === this.STYLE.DEFAULT || style === this.STYLE.ADMIN || style === this.STYLE.MOB || style === this.STYLE.NPC)) {
-				if (this.gifEmblem) {
-					const fw = this.gifEmblem.frameWidth;
-					const fh = this.gifEmblem.frameHeight;
-					ctx.drawImage(this.gifEmblem, 0, 0, fw, fh, 0, this.emblemY, 24 * dpr, 24 * dpr);
-				} else ctx.drawImage(this.emblem, 0, this.emblemY, 24 * dpr, 24 * dpr);
-			}
-			let color = "white";
-			switch (style) {
-				case this.STYLE.MOB:
-					color = "#ffc6c6";
-					break;
-				case this.STYLE.NPC:
-					color = "#94bdf7";
-					break;
-				case this.STYLE.ITEM:
-					color = "#FFEF94";
-					break;
-				case this.STYLE.ADMIN: color = "#ffff00";
-			}
-			ctx.font = (Map_default.showname ? "bold " : "") + fontSize + "px Arial";
-			ctx.textBaseline = "top";
-			if (Configs.get("ClientFonts", true)) {
-				drawCrispOutlinedText(ctx, lines[0], start_x, paddingTop, color, "black");
-				drawCrispOutlinedText(ctx, lines[1], start_x, fontSize * 1.2 + paddingTop, color, "black");
-			} else if (!_isUglyShadow) {
-				multiShadow(ctx, lines[0], start_x, paddingTop, 0, -1, 0);
-				multiShadow(ctx, lines[0], start_x, paddingTop, 0, 1, 0);
-				multiShadow(ctx, lines[0], start_x, paddingTop, -1, 0, 0);
-				multiShadow(ctx, lines[0], start_x, paddingTop, 1, 0, 0);
-				multiShadow(ctx, lines[1], start_x, fontSize * 1.2 + paddingTop, 0, -1, 0);
-				multiShadow(ctx, lines[1], start_x, fontSize * 1.2 + paddingTop, 0, 1, 0);
-				multiShadow(ctx, lines[1], start_x, fontSize * 1.2 + paddingTop, -1, 0, 0);
-				multiShadow(ctx, lines[1], start_x, fontSize * 1.2 + paddingTop, 1, 0, 0);
-				ctx.fillStyle = color;
-				ctx.strokeStyle = "black";
-				ctx.strokeText(lines[0], start_x, 0 + paddingTop);
-				ctx.fillText(lines[0], start_x, paddingTop);
-				ctx.strokeText(lines[1], start_x, fontSize * 1.2 + paddingTop);
-				ctx.fillText(lines[1], start_x, fontSize * 1.2 + paddingTop);
-			} else {
-				ctx.translate(.5, .5);
-				ctx.fillStyle = "black";
-				ctx.outlineText(lines[0], start_x, paddingTop);
-				ctx.outlineText(lines[1], start_x, fontSize * 1.2 + paddingTop);
-				ctx.fillStyle = color;
-				ctx.fillText(lines[0], start_x, paddingTop);
-				ctx.fillText(lines[1], start_x, fontSize * 1.2 + paddingTop);
-			}
-		}
-		/**
-		* Refreshes the display (when player uses /showname)
-		*/
-		refresh(entity) {
-			this.update(entity.objecttype === entity.constructor.TYPE_MOB ? entity.display.STYLE.MOB : entity.objecttype === entity.constructor.TYPE_NPC_ABR ? entity.display.STYLE.MOB : entity.objecttype === entity.constructor.TYPE_NPC_BIONIC ? entity.display.STYLE.MOB : entity.objecttype === entity.constructor.TYPE_DISGUISED ? entity.display.STYLE.MOB : entity.objecttype === entity.constructor.TYPE_NPC ? entity.display.STYLE.NPC : entity.objecttype === entity.constructor.TYPE_NPC2 ? entity.display.STYLE.NPC : entity.objecttype === entity.constructor.TYPE_ITEM ? entity.display.STYLE.ITEM : entity.objecttype === entity.constructor.TYPE_PC && SessionStorage_default.showsAdmin(entity, "name") ? entity.display.STYLE.ADMIN : entity.display.STYLE.DEFAULT);
-		}
-		/**
-		* Rendering GUI
-		* @see docs/reference/guild/nameplate-emblem.md
-		*/
-		render(matrix) {
-			if (this._dirty) this._redraw(this._pendingStyle);
-			const canvas = this._ensureCanvas();
-			if (this.gifEmblem) {
-				const now = Date.now();
-				const currentFrameIndex = this.gifEmblem.currentFrame || 0;
-				const frameDelay = this.gifEmblem.frameDelays ? this.gifEmblem.frameDelays[currentFrameIndex] : 100;
-				if (now - this.gifEmblem.lastFrameChange >= frameDelay) {
-					this.gifEmblem.lastFrameChange = now;
-					const fw = this.gifEmblem.frameWidth;
-					const fh = this.gifEmblem.frameHeight;
-					const fpr = this.gifEmblem.framesPerRow || Math.floor(this.gifEmblem.width / fw);
-					const total = this.gifEmblem.frameCount || fpr * Math.floor(this.gifEmblem.height / fh);
-					this.gifEmblem.currentFrame = (this.gifEmblem.currentFrame + 1) % total;
-					const col = this.gifEmblem.currentFrame % fpr;
-					const row = Math.floor(this.gifEmblem.currentFrame / fpr);
-					this._ctx.save();
-					this._ctx.setTransform(1, 0, 0, 1, 0, 0);
-					this._ctx.clearRect(0, this.emblemY, 24 * dpr, 24 * dpr);
-					this._ctx.restore();
-					this._ctx.drawImage(this.gifEmblem, col * fw, row * fh, fw, fh, 0, this.emblemY, 24 * dpr, 24 * dpr);
-				}
-			}
-			_pos$4[0] = 0;
-			_pos$4[1] = -.5;
-			_pos$4[2] = 0;
-			_pos$4[3] = 1;
-			_size$5[0] = (Mouse.screen.width || window.innerWidth) * .5;
-			_size$5[1] = (Mouse.screen.height || window.innerHeight) * .5;
-			vec4$4.transformMat4(_pos$4, _pos$4, matrix);
-			const z = _pos$4[3] === 0 ? 1 : 1 / _pos$4[3];
-			const px = _size$5[0] + Math.round(_size$5[0] * (_pos$4[0] * z));
-			const py = _size$5[1] - Math.round(_size$5[1] * (_pos$4[1] * z));
-			const cssW = canvas.width / dpr;
-			const cssH = canvas.height / dpr;
-			if (cssW !== this._lastW || cssH !== this._lastH) {
-				this._lastW = cssW;
-				this._lastH = cssH;
-				canvas.style.width = cssW + "px";
-				canvas.style.height = cssH + "px";
-			}
-			const x = px - cssW / 2 | 0;
-			const y = py + 13 | 0;
 			if (x !== this._lastX || y !== this._lastY) {
 				this._lastX = x;
 				this._lastY = y;
@@ -465965,7 +466014,7 @@ function UpdateBody(job) {
 		if (objecttype !== this.objecttype) {
 			const prevTick = this.animation ? this.animation.tick : 0;
 			this.objecttype = objecttype;
-			Init$9.call(this);
+			Init$8.call(this);
 			this.animation.tick = prevTick || Date.now();
 		}
 	}
@@ -468350,16 +468399,16 @@ var init_Entity$1 = __esmMin((() => {
 			this.gr2 = null;
 			this.gr2Model = null;
 			this.culled = false;
-			Init$10.call(this);
 			Init$9.call(this);
 			Init$8.call(this);
 			Init$7.call(this);
 			Init$6.call(this);
+			Init$12.call(this);
 			Init$5.call(this);
 			init$8.call(this);
 			Init$4.call(this);
-			Init$12.call(this);
 			Init$11.call(this);
+			Init$10.call(this);
 			Init$3.call(this);
 			Init$2.call(this);
 			init$7.call(this);
@@ -468414,7 +468463,7 @@ var init_Entity$1 = __esmMin((() => {
 			for (i = 0; i < count; ++i) switch (keys[i]) {
 				case "objecttype":
 					this.objecttype = unit.job === 45 ? Entity.TYPE_WARP : unit.objecttype;
-					Init$9.call(this);
+					Init$8.call(this);
 					break;
 				case "sex":
 				case "job": break;
