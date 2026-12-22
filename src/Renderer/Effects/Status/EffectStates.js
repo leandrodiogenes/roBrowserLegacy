@@ -137,6 +137,8 @@ export function ApplyEffectState(effectId, on) {
 /**
  * CGameActor::SetHatEffect: the effect GetHatEffectID gives the hat, on the head (a CEffect), or launched on the
  * actor where none is registered. EF_STEELBODY on a player keeps its look while Steel Body or the hat wants it.
+ * Off ends both kinds: the spawned head effect stayed on the actor until the next map otherwise (a costume taken
+ * off, or SetStackedEffect taking every stacked effect off and on again).
  */
 export function SetHatEffect(effectId, on) {
 	const hatEffect = { v: 0 };
@@ -146,6 +148,10 @@ export function SetHatEffect(effectId, on) {
 		return;
 	}
 	deleteEffect(this, id, this);
+	if (!on) {
+		// AM_DELETE_EFFECT only ends a launched CRagEffect: the head effect Spawn made below (EffectLists) ends here
+		rt.g_effectMgr.Retire(this.render.accountId, id);
+	}
 	if (id === EF.EF_STEELBODY && rt.g_session.IsPlayerJob(this.GetEffectiveJob(-1))) {
 		this.appearanceFlags = on ? this.appearanceFlags | STEEL_BODY_LOOK : this.appearanceFlags ^ STEEL_BODY_LOOK;
 		if ((this.virtue & STEEL_BODY_LOOK) === 0 && (this.appearanceFlags & STEEL_BODY_LOOK) === 0) {
