@@ -19,6 +19,12 @@ uniform float uShadow;
 uniform vec2 uTextSize;
 uniform bool uIsRGBA;
 
+// A palette colour; index is the texel's value, k / 255. By texel, not by coordinate:
+// 255 / 255 is 1.0, which REPEAT wraps around to colour 0, the background.
+vec4 lookup(float index, sampler2D LUT) {
+    return vec4( texelFetch(LUT, ivec2(int(index * 255.0 + 0.5), 0), 0).rgb, 1.0 );
+}
+
 // With palette we don't have a good result because of the gl.NEAREST, so smooth it.
 vec4 bilinearSample(vec2 uv, sampler2D indexT, sampler2D LUT) {
     vec2 TextInterval = 1.0 / uTextSize;
@@ -30,10 +36,10 @@ vec4 bilinearSample(vec2 uv, sampler2D indexT, sampler2D LUT) {
 
     vec4 transparent = vec4( 0.0, 0.0, 0.0, 0.0);
 
-    vec4 tl = tlLUT == 0.0 ? transparent : vec4( texture(LUT, vec2(tlLUT,1.0)).rgb, 1.0);
-    vec4 tr = trLUT == 0.0 ? transparent : vec4( texture(LUT, vec2(trLUT,1.0)).rgb, 1.0);
-    vec4 bl = blLUT == 0.0 ? transparent : vec4( texture(LUT, vec2(blLUT,1.0)).rgb, 1.0);
-    vec4 br = brLUT == 0.0 ? transparent : vec4( texture(LUT, vec2(brLUT,1.0)).rgb, 1.0);
+    vec4 tl = tlLUT == 0.0 ? transparent : lookup(tlLUT, LUT);
+    vec4 tr = trLUT == 0.0 ? transparent : lookup(trLUT, LUT);
+    vec4 bl = blLUT == 0.0 ? transparent : lookup(blLUT, LUT);
+    vec4 br = brLUT == 0.0 ? transparent : lookup(brLUT, LUT);
 
     vec2 f  = fract( uv.xy * uTextSize );
     vec4 tA = mix( tl, tr, f.x );

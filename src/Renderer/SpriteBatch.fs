@@ -46,15 +46,15 @@ float fetchIndex(vec2 uv, vec2 size, vec2 origin) {
     return texelFetch(uDiffuse, texel, 0).x;
 }
 
-// A palette colour; index is the texel's value, k / 255. On its own texture,
-// texture(LUT, vec2(index, 1.0)) reads colour k, except for 255: 1.0 wraps
-// around (palette textures REPEAT) and reads colour 0. The atlas does the same.
+// A palette colour; index is the texel's value, k / 255. By texel, not by
+// coordinate: 255 / 255 is 1.0, which REPEAT wraps around to colour 0, the
+// background.
 vec4 lookup(float index) {
+    int k = int(index * 255.0 + 0.5);
     if (vSource.z > -0.5) {
-        int k = int(index * 255.0 + 0.5);
-        return vec4(texelFetch(uPaletteAtlas, ivec2(k == 255 ? 0 : k, int(vSource.z + 0.5)), 0).rgb, 1.0);
+        return vec4(texelFetch(uPaletteAtlas, ivec2(k, int(vSource.z + 0.5)), 0).rgb, 1.0);
     }
-    return vec4(texture(uPalette, vec2(index, 1.0)).rgb, 1.0);
+    return vec4(texelFetch(uPalette, ivec2(k, 0), 0).rgb, 1.0);
 }
 
 // The same as SpriteRenderer.fs, on the frame's own coordinates.
